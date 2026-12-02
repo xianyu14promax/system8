@@ -1,0 +1,30 @@
+{
+  "name": "capcloud",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "能力云 V1 最小原型：云端按权限下发记忆、知识、技能、验收标准，员工 Agent 通过 MCP 取用并回传结果。",
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node tests/mcp-smoke.mjs && node tests/token-lifecycle.mjs && node tests/rate-limit.mjs && node tests/sync-cli.mjs",
+    "test:smoke": "node tests/mcp-smoke.mjs",
+    "test:token": "node tests/token-lifecycle.mjs",
+    "test:rate": "node tests/rate-limit.mjs",
+    "test:sync": "node tests/sync-cli.mjs",
+    "ingest": "node src/ingest.mjs",
+    "sync": "node src/sync.mjs",
+    "token": "node src/token.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/client": "^2.4.0",
+    "@modelcontextprotocol/express": "^2.0.2",
+    "@modelcontextprotocol/node": "^2.1.2",
+    "@modelcontextprotocol/server": "^2.4.0",
+    "express": "^5.3.0",
+    "pdf-parse": "^2.4.5",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "pdf-lib": "^1.17.1"
+  }
+}

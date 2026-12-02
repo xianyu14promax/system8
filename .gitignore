@@ -1,0 +1,31 @@
+# 运行数据与敏感数据：全部不入库
+data/
+tests/.tmp/
+tests/fixtures/sync-run/
+tests/fixtures/claude-run/
+
+# 依赖与外部大包
+node_modules/
+capabilities/solo-to-team/source/
+
+# 日志与临时输出
+tests/*.log
+tests/*.out.log
+tests/*.err.log
+*.tmp
+*.log
+
+# 凭证与本地配置
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+secrets*
+id_rsa*
+id_ed25519*
+
+# 系统垃圾
+.DS_Store
+Thumbs.db

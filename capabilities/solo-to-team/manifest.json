@@ -1,0 +1,37 @@
+{
+  "name": "solo-to-team",
+  "version": "0.2.0",
+  "description": "一人成队协作方法包：任务登记、交活前证据、新手操作说明、真实弯路记录。",
+  "visibility": "company",
+  "owner": "company",
+  "source": "solo-to-team-skills v0.2.0",
+  "source_path": "source",
+  "license": "MIT (see LICENSE and NOTICE)",
+  "skills": [
+    {
+      "name": "dispatch-accept-verify",
+      "title": "派出去的活要收回来",
+      "path": "skills/dispatch-accept-verify/SKILL.md",
+      "description": "任务登记、到点检查、接单/收到成果/验收分开记。"
+    },
+    {
+      "name": "evidence-before-done",
+      "title": "交活前要有证据",
+      "path": "skills/evidence-before-done/SKILL.md",
+      "description": "说完成之前，先拿到对得上当前版本的有效证据。"
+    },
+    {
+      "name": "beginner-ops-writing",
+      "title": "新手操作说明",
+      "path": "skills/beginner-ops-writing/SKILL.md",
+      "description": "一次一步、点名唯一、写清做完会看到什么。"
+    },
+    {
+      "name": "ops-case-notes",
+      "title": "真实弯路记录",
+      "path": "skills/ops-case-notes/SKILL.md",
+      "description": "脱敏运营记录：问题、改法、结果、仍未解决。"
+    }
+  ],
+  "checklist": "checklists/acceptance.md"
+}

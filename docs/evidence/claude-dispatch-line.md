@@ -1,0 +1,1 @@
+待收｜M-02｜在 tests/fixtures/claude-run 下写入单行任务登记文件 dispatch-line.md｜Alice / Claude Code｜内容团队总控｜2026-12-02｜tests/fixtures/claude-run｜文件存在且为单行登记，含 9 栏、任务标识为 M-02、执行者与结果位置与登记一致，字段按 dispatch-accept-verify 第 2 节齐全｜solo-to-team@0.2.0 · dispatch-accept-verify

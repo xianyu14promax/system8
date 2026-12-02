@@ -1,0 +1,32 @@
+
+> capcloud@0.2.0 test
+> node tests/mcp-smoke.mjs && node tests/token-lifecycle.mjs && node tests/rate-limit.mjs && node tests/sync-cli.mjs
+
+PASS alice identity: {"id":"alice","name":"Alice","team":"content","scopes":["memory:read","memory:write","knowledge:read","skill:read","result:sync","result:read"]}
+PASS alice memory write/read: {"key":"preferred_tone","value":"直接，先结论后证据","updated_at":"2026-12-02T13:00:10.008Z"}
+PASS bob cannot read alice memory: null
+PASS alice sees content team SOP: team-content/content-sop.md, team-content/content-sop.md, team-content/team-playbook.md, team-content/team-playbook.md
+PASS alice does not see sales SOP: team-content/content-sop.md, team-content/content-sop.md, team-content/team-playbook.md, team-content/team-playbook.md
+PASS alice does not see bob personal note: team-content/content-sop.md, team-content/content-sop.md, team-content/team-playbook.md, team-content/team-playbook.md
+PASS PDF ingested document is searchable: [{"chunk_id":"85aa0029c9cf4eda9ea02563:0","doc_id":"85aa0029c9cf4eda9ea02563","source":"team-content/PDF入库验证-0c0cdd71.md","title":"PDF入库验证","heading":null,"collection":"team-content","visibility":"team","version":"0c0cdd71e18c","snippet":"PDF ingest verification sample.\nThis document tests PDF text extraction in capcloud.","score":0.032787,"retrieval":["keyword","vector"]}]
+PASS keyword mode returns FTS hits: {"query":"内容团队 SOP","mode":"keyword","page":1,"page_size":2,"total":4,"has_more":true,"vector_model":"local-hash-trigram-v1","note":"local-hash-trigram-v1 is lexical, not semantic","items":[{"chunk_id":"b8dc102d241bb601ae21a3c5:1","doc_id":"b8dc102d241bb601ae21a3c5","source":"team-content/content-sop.md","title":"内容团队 SOP","heading":"制作","collection":"team-content","visibility":"team","version":"a8666cd94814","snippet":"1. 先写开头 3 秒，再写正文。\n2. 正文只保留能证明卖点的材料。\n3. 结尾给一个明确动作，不要“欢迎了解”。","score":0.016393,"retrieval":["keyword"]},{"chunk_id":"b8dc102d241bb601ae21a3c5:0","doc_id":"b8dc102d241bb601ae21a3c5","source":"team-content/content-sop.md","title":"内容团队 SOP","heading":"选题","collection":"team-content","visibility":"team","version":"a8666cd94814","snippet":"1. 先看本周目标：拉新、复购，还是清库存。\n2. 一个选题只打一个卖点，不堆三个卖点。\n3. 选题卡写清楚：给谁看、看完做什么、证据是什么。","score":0.016129,"retrieval":["keyword"]}],"person":"alice","team":"content"}
+PASS vector mode returns vector hits: {"query":"内容团队 SOP","mode":"vector","page":1,"page_size":2,"total":1,"has_more":false,"vector_model":"local-hash-trigram-v1","note":"local-hash-trigram-v1 is lexical, not semantic","items":[{"chunk_id":"52de954ca3ccfc86460b318b:0","doc_id":"52de954ca3ccfc86460b318b","source":"company/security.md","title":"数据与权限红线","heading":"数据与权限红线","collection":"company","visibility":"company","version":"05267d939abe","snippet":"- 个人记忆按人隔离，任何人不能读别人的记忆。\n- 知识库检索先过滤权限，再返回片段；无权限的内容不进入 Agent 上下文。\n- MCP 工具密钥留在云端，Agent 只拿到调用权。\n- 结果默认只自己可见；员工交的时候自己选团队或公司。\n- 权限变更只影响后续检索；已经进入 Agent 上下文的内容无法回收，要在制度上说清楚。","score":0.016393,"retrieval":["vector"]}],"person":"alice","team":"content"}
+PASS pagination reports has_more: {"query":"内容团队 SOP","mode":"hybrid","page":1,"page_size":1,"total":4,"has_more":true,"vector_model":"local-hash-trigram-v1","note":"local-hash-trigram-v1 is lexical, not semantic","items":[{"chunk_id":"b8dc102d241bb601ae21a3c5:1","doc_id":"b8dc102d241bb601ae21a3c5","source":"team-content/content-sop.md","title":"内容团队 SOP","heading":"制作","collection":"team-content","visibility":"team","version":"a8666cd94814","snippet":"1. 先写开头 3 秒，再写正文。\n2. 正文只保留能证明卖点的材料。\n3. 结尾给一个明确动作，不要“欢迎了解”。","score":0.016393,"retrieval":["keyword"]}],"person":"alice","team":"content"}
+PASS alice sees own personal note: person-alice/alice-notes.md
+PASS bob cannot see alice personal note: person-bob/bob-notes.md
+PASS carol cannot see content team SOP
+PASS solo-to-team pack listed: [{"name":"solo-to-team","version":"0.2.0","description":"一人成队协作方法包：任务登记、交活前证据、新手操作说明、真实弯路记录。","visibility":"company","skills":[{"name":"dispatch-accept-verify","title":"派出去的活要收回来","description":"任务登记、到点检查、接单/收到成果/验收分开记。"},{"name":"evidence-before-done","title":"交活前要有证据","description":"说完成之前，先拿到对得上当前版本的有效证据。"},{"name":"beginner-ops-writing","title":"新手操作说明","description":"一次一步、点名唯一、写清做完会看到什么。"},{"name":"ops-case-notes","title":"真实弯路记录","description":"脱敏运营记录：问题、改法、结果、仍未解决。"}]}]
+PASS skill_get returns SKILL.md
+PASS standard_get returns checklist
+PASS sync_result writes package: {"id":"alice:demo-001","run_id":"demo-001","visibility":"team","artifacts":[{"name":"dispatch-line.md","sha256":"32c4d8fa973f52462c361a889f6db0bca32c45734b74b57ef88db20b417c95ed","size":208,"kind":"text","path":"alice/demo-001/dispatch-line.md"}],"path":"data/results/alice/demo-001"}
+PASS bob sees alice team result: [{"id":"alice:demo-001","person_id":"alice","run_id":"demo-001","task":"用 solo-to-team 方法写一条待收登记","agent":"claude-code","visibility":"team","created_at":"2026-12-02T13:00:10.399Z","acceptance":{"status":"pass","checklist":["任务标识唯一","结果位置可打开"]}},{"id":"alice:claude-run","person_id":"alice","run_id":"claude-run","task":"Claude Code 用 solo-to-team 写一条待收登记","agent":"claude-code","visibility":"team","created_at":"2026-12-02T12:44:36.157Z","acceptance":{"status":"pass","checklist":["任务标识唯一","9栏齐全","文件存在且单行"]}}]
+PASS carol cannot see alice team result: []
+
+19/19 checks passed
+token lifecycle: 4/4 checks passed
+(node:41184) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:37496) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+rate limit: 2/2 checks passed (201,201,400)
+sync CLI: 3/3 checks passed (3 files)
