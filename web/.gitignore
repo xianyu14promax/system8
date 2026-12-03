@@ -1,0 +1,8 @@
+# 依赖、构建与测试生成物：不入库
+node_modules/
+dist/
+test-results/
+playwright-report/
+e2e/.data*/
+evidence/logs/
+install.log
