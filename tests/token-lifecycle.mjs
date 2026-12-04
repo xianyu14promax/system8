@@ -1,3 +1,4 @@
+import './test-bootstrap.mjs';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { loadPeople, sha256 } from '../src/auth.mjs';

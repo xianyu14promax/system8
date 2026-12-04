@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { CAPABILITIES_DIR } from './paths.mjs';
+import { resolveWithin } from './safe-paths.mjs';
 
 function readJson(file) {
   return JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -15,11 +16,7 @@ function canReadCapability(person, manifest) {
 }
 
 function safeJoin(base, rel) {
-  const target = path.resolve(base, rel);
-  if (!target.startsWith(path.resolve(base) + path.sep)) {
-    throw new Error(`path escapes capability pack: ${rel}`);
-  }
-  return target;
+  return resolveWithin(base, rel, '能力包内部路径');
 }
 
 export function listCapabilities(person) {
@@ -45,7 +42,16 @@ export function listCapabilities(person) {
   return packs;
 }
 
+const CAPABILITY_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,79}$/i;
+
+function assertCapabilityName(name) {
+  if (typeof name !== 'string' || !CAPABILITY_NAME_RE.test(name) || name === '.' || name === '..' || name.includes('..')) {
+    throw new Error(`invalid capability name: ${String(name)}`);
+  }
+}
+
 export function getCapability(person, name, skillName = '') {
+  assertCapabilityName(name);
   const packDir = path.join(CAPABILITIES_DIR, name);
   const manifestFile = path.join(packDir, 'manifest.json');
   if (!fs.existsSync(manifestFile)) throw new Error(`capability pack not found: ${name}`);

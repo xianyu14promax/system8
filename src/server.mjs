@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import express from 'express';
 import { createMcpExpressApp, requireBearerAuth } from '@modelcontextprotocol/express';
 import { toNodeHandler } from '@modelcontextprotocol/node';
@@ -15,9 +14,11 @@ import * as z from 'zod/v4';
 import { loadPeople, sha256 } from './auth.mjs';
 import { getCapability, listCapabilities } from './capabilities.mjs';
 import { searchKnowledge, syncKnowledgeIndex } from './knowledge.mjs';
-import { memoryRead, memoryWrite, recordResult, searchResults, syncResult } from './store.mjs';
+import { memoryRead, memoryWrite, searchResults, syncResult } from './store.mjs';
 import { initTokens, recordAudit, recordTokenFailure, verifyToken } from './tokens.mjs';
-import { DATA_DIR, RESULTS_DIR } from './paths.mjs';
+import { DATA_DIR, RESULTS_DIR, ROOT } from './paths.mjs';
+import { mountApiV1 } from './api.mjs';
+import { completeUpload, getUpload, initUpload, writeUploadChunk } from './uploads.mjs';
 
 const PORT = Number(process.env.CAPCLOUD_PORT ?? 8787);
 const HOST = process.env.CAPCLOUD_HOST ?? '127.0.0.1';
@@ -49,6 +50,156 @@ function requireScope(person, scope) {
   }
 }
 
+/**
+ * Tool 注册表：既是 MCP 服务端的真实注册来源，也是前端"工具与 MCP"页的数据来源。
+ * 改一个地方，两边不会不一致。
+ */
+const TOOL_DEFS = [
+  {
+    name: 'whoami',
+    title: 'Who am I',
+    description: 'Return the authenticated person, team, and scopes.',
+    inputSchema: z.object({}),
+    run: ({ person }) => ok(JSON.stringify({ id: person.id, name: person.name, team: person.team, scopes: person.scopes }, null, 2)),
+  },
+  {
+    name: 'memory_read',
+    title: 'Read personal memory',
+    description: 'Read the authenticated person’s memory. Omit key to read all keys.',
+    scope: 'memory:read',
+    inputSchema: z.object({ key: z.string().optional().describe('Optional memory key') }),
+    run: ({ person, input }) => {
+      requireScope(person, 'memory:read');
+      return ok(JSON.stringify(memoryRead(person.id, input.key), null, 2));
+    },
+  },
+  {
+    name: 'memory_write',
+    title: 'Write personal memory',
+    description: 'Write a key/value into the authenticated person’s memory. Other people cannot read it.',
+    scope: 'memory:write',
+    inputSchema: z.object({
+      key: z.string().min(1).max(120),
+      value: z.string().min(1).max(20000),
+      tags: z.array(z.string()).optional(),
+    }),
+    run: ({ person, input }) => {
+      requireScope(person, 'memory:write');
+      const payload = input.tags?.length ? JSON.stringify({ value: input.value, tags: input.tags }) : input.value;
+      return ok(JSON.stringify(memoryWrite(person.id, input.key, payload), null, 2));
+    },
+  },
+  {
+    name: 'knowledge_search',
+    title: 'Search knowledge base',
+    description: 'Search company/team/person knowledge. Results are filtered by the token’s ACL before returning.',
+    scope: 'knowledge:read',
+    inputSchema: z.object({
+      query: z.string().min(1).max(500),
+      collection: z.string().optional().describe('Optional collection: company, team-content, team-sales, person-alice...'),
+      mode: z.enum(['keyword', 'vector', 'hybrid']).optional().describe('keyword = FTS5, vector = local lexical vector, hybrid = RRF'),
+      page: z.number().int().min(1).optional(),
+      page_size: z.number().int().min(1).max(20).optional(),
+      limit: z.number().int().min(1).max(10).optional(),
+    }),
+    run: ({ person, input }) => {
+      requireScope(person, 'knowledge:read');
+      const result = searchKnowledge(person, input.query, {
+        collection: input.collection ?? '',
+        mode: input.mode ?? 'hybrid',
+        page: input.page ?? 1,
+        page_size: input.page_size ?? input.limit ?? 6,
+        limit: input.limit ?? 6,
+      });
+      return ok(JSON.stringify({ ...result, person: person.id, team: person.team }, null, 2));
+    },
+  },
+  {
+    name: 'skill_list',
+    title: 'List capability packs',
+    description: 'List capability packs the authenticated person can use.',
+    scope: 'skill:read',
+    inputSchema: z.object({}),
+    run: ({ person }) => {
+      requireScope(person, 'skill:read');
+      return ok(JSON.stringify(listCapabilities(person), null, 2));
+    },
+  },
+  {
+    name: 'skill_get',
+    title: 'Get capability pack or skill',
+    description: 'Get a capability pack manifest, instructions, checklist, and optionally one SKILL.md.',
+    scope: 'skill:read',
+    inputSchema: z.object({
+      name: z.string().min(1).max(120),
+      skill: z.string().optional().describe('Optional skill name inside the pack'),
+    }),
+    run: ({ person, input }) => {
+      requireScope(person, 'skill:read');
+      return ok(JSON.stringify(getCapability(person, input.name, input.skill ?? ''), null, 2));
+    },
+  },
+  {
+    name: 'standard_get',
+    title: 'Get acceptance standard',
+    description: 'Get the acceptance checklist for a capability pack.',
+    scope: 'skill:read',
+    inputSchema: z.object({ name: z.string().optional().describe('Capability pack name; defaults to solo-to-team') }),
+    run: ({ person, input }) => {
+      requireScope(person, 'skill:read');
+      const pack = getCapability(person, input.name ?? 'solo-to-team', '');
+      return ok(JSON.stringify({ name: pack.name, version: pack.version, checklist: pack.checklist }, null, 2));
+    },
+  },
+  {
+    name: 'sync_result',
+    title: 'Sync result to cloud',
+    description: 'Employee-initiated result upload. Writes a result package; visibility is chosen by the employee.',
+    scope: 'result:sync',
+    inputSchema: z.object({
+      run_id: z.string().min(1).max(80),
+      task: z.string().min(1).max(500),
+      agent: z.string().min(1).max(120),
+      summary: z.string().max(5000).optional(),
+      capability_pack: z.string().max(120).optional(),
+      artifacts: z.array(z.object({
+        name: z.string().min(1).max(200),
+        content: z.string().max(1_000_000).optional().describe('Text artifact content, max 1MB'),
+        sha256: z.string().optional(),
+        size: z.number().int().optional(),
+      })).max(20).optional(),
+      acceptance: z.object({
+        status: z.enum(['pass', 'fail', 'not_run']),
+        checklist: z.array(z.string()).optional(),
+        notes: z.string().max(2000).optional(),
+      }).optional(),
+      visibility: z.enum(['private', 'team', 'company']).optional(),
+      notes: z.string().max(5000).optional(),
+      finished_at: z.string().optional(),
+    }),
+    run: ({ person, input }) => {
+      requireScope(person, 'result:sync');
+      return ok(JSON.stringify(syncResult(person, input), null, 2));
+    },
+  },
+  {
+    name: 'result_search',
+    title: 'Search results',
+    description: 'Search result packages visible to the authenticated person.',
+    scope: 'result:read',
+    inputSchema: z.object({
+      query: z.string().max(300).optional(),
+      limit: z.number().int().min(1).max(30).optional(),
+    }),
+    run: ({ person, input }) => {
+      requireScope(person, 'result:read');
+      return ok(JSON.stringify(searchResults(person, input.query ?? '', input.limit ?? 10), null, 2));
+    },
+  },
+];
+
+const TOOL_REGISTRY = TOOL_DEFS.map(({ name, title, description, scope }) => ({ name, title, description, scope }));
+
 function registerTools(server, person) {
   const register = server.registerTool.bind(server);
   server.registerTool = (name, config, handler) => register(name, config, async (...args) => {
@@ -62,228 +213,26 @@ function registerTools(server, person) {
     }
   });
 
-  server.registerTool(
-    'whoami',
-    {
-      title: 'Who am I',
-      description: 'Return the authenticated person, team, and scopes.',
-      inputSchema: z.object({}),
-    },
-    async () => ok(JSON.stringify({
-      id: person.id,
-      name: person.name,
-      team: person.team,
-      scopes: person.scopes,
-    }, null, 2)),
-  );
-
-  server.registerTool(
-    'memory_read',
-    {
-      title: 'Read personal memory',
-      description: 'Read the authenticated person’s memory. Omit key to read all keys.',
-      inputSchema: z.object({
-        key: z.string().optional().describe('Optional memory key'),
-      }),
-    },
-    async ({ key }) => {
-      try {
-        requireScope(person, 'memory:read');
-        const rows = memoryRead(person.id, key);
-        return ok(JSON.stringify(rows, null, 2));
-      } catch (error) {
-        return fail(error instanceof Error ? error.message : String(error));
-      }
-    },
-  );
-
-  server.registerTool(
-    'memory_write',
-    {
-      title: 'Write personal memory',
-      description: 'Write a key/value into the authenticated person’s memory. Other people cannot read it.',
-      inputSchema: z.object({
-        key: z.string().min(1).max(120),
-        value: z.string().min(1).max(20000),
-        tags: z.array(z.string()).optional(),
-      }),
-    },
-    async ({ key, value, tags }) => {
-      try {
-        requireScope(person, 'memory:write');
-        const payload = tags?.length ? JSON.stringify({ value, tags }) : value;
-        const result = memoryWrite(person.id, key, payload);
-        return ok(JSON.stringify(result, null, 2));
-      } catch (error) {
-        return fail(error instanceof Error ? error.message : String(error));
-      }
-    },
-  );
-
-  server.registerTool(
-    'knowledge_search',
-    {
-      title: 'Search knowledge base',
-      description: 'Search company/team/person knowledge. Results are filtered by the token’s ACL before returning.',
-      inputSchema: z.object({
-        query: z.string().min(1).max(500),
-        collection: z.string().optional().describe('Optional collection: company, team-content, team-sales, person-alice...'),
-        mode: z.enum(['keyword', 'vector', 'hybrid']).optional().describe('keyword = FTS5, vector = local lexical vector, hybrid = RRF'),
-        page: z.number().int().min(1).optional(),
-        page_size: z.number().int().min(1).max(20).optional(),
-        limit: z.number().int().min(1).max(10).optional(),
-      }),
-    },
-    async ({ query, collection, mode, page, page_size, limit }) => {
-      try {
-        requireScope(person, 'knowledge:read');
-        const result = searchKnowledge(person, query, {
-          collection: collection ?? '',
-          mode: mode ?? 'hybrid',
-          page: page ?? 1,
-          page_size: page_size ?? limit ?? 6,
-          limit: limit ?? 6,
-        });
-        return ok(JSON.stringify({
-          ...result,
-          person: person.id,
-          team: person.team,
-        }, null, 2));
-      } catch (error) {
-        return fail(error instanceof Error ? error.message : String(error));
-      }
-    },
-  );
-
-  server.registerTool(
-    'skill_list',
-    {
-      title: 'List capability packs',
-      description: 'List capability packs the authenticated person can use.',
-      inputSchema: z.object({}),
-    },
-    async () => {
-      try {
-        requireScope(person, 'skill:read');
-        return ok(JSON.stringify(listCapabilities(person), null, 2));
-      } catch (error) {
-        return fail(error instanceof Error ? error.message : String(error));
-      }
-    },
-  );
-
-  server.registerTool(
-    'skill_get',
-    {
-      title: 'Get capability pack or skill',
-      description: 'Get a capability pack manifest, instructions, checklist, and optionally one SKILL.md.',
-      inputSchema: z.object({
-        name: z.string().min(1).max(120),
-        skill: z.string().optional().describe('Optional skill name inside the pack'),
-      }),
-    },
-    async ({ name, skill }) => {
-      try {
-        requireScope(person, 'skill:read');
-        const pack = getCapability(person, name, skill ?? '');
-        return ok(JSON.stringify(pack, null, 2));
-      } catch (error) {
-        return fail(error instanceof Error ? error.message : String(error));
-      }
-    },
-  );
-
-  server.registerTool(
-    'standard_get',
-    {
-      title: 'Get acceptance standard',
-      description: 'Get the acceptance checklist for a capability pack.',
-      inputSchema: z.object({
-        name: z.string().optional().describe('Capability pack name; defaults to solo-to-team'),
-      }),
-    },
-    async ({ name }) => {
-      try {
-        requireScope(person, 'skill:read');
-        const pack = getCapability(person, name ?? 'solo-to-team', '');
-        return ok(JSON.stringify({
-          name: pack.name,
-          version: pack.version,
-          checklist: pack.checklist,
-        }, null, 2));
-      } catch (error) {
-        return fail(error instanceof Error ? error.message : String(error));
-      }
-    },
-  );
-
-  server.registerTool(
-    'sync_result',
-    {
-      title: 'Sync result to cloud',
-      description: 'Employee-initiated result upload. Writes a result package; visibility is chosen by the employee.',
-      inputSchema: z.object({
-        run_id: z.string().min(1).max(80),
-        task: z.string().min(1).max(500),
-        agent: z.string().min(1).max(120),
-        summary: z.string().max(5000).optional(),
-        capability_pack: z.string().max(120).optional(),
-        artifacts: z.array(z.object({
-          name: z.string().min(1).max(200),
-          content: z.string().max(1_000_000).optional().describe('Text artifact content, max 1MB'),
-          sha256: z.string().optional(),
-          size: z.number().int().optional(),
-        })).max(20).optional(),
-        acceptance: z.object({
-          status: z.enum(['pass', 'fail', 'not_run']),
-          checklist: z.array(z.string()).optional(),
-          notes: z.string().max(2000).optional(),
-        }).optional(),
-        visibility: z.enum(['private', 'team', 'company']).optional(),
-        notes: z.string().max(5000).optional(),
-        finished_at: z.string().optional(),
-      }),
-    },
-    async (input) => {
-      try {
-        requireScope(person, 'result:sync');
-        const result = syncResult(person, input);
-        return ok(JSON.stringify(result, null, 2));
-      } catch (error) {
-        return fail(error instanceof Error ? error.message : String(error));
-      }
-    },
-  );
-
-  server.registerTool(
-    'result_search',
-    {
-      title: 'Search results',
-      description: 'Search result packages visible to the authenticated person.',
-      inputSchema: z.object({
-        query: z.string().max(300).optional(),
-        limit: z.number().int().min(1).max(30).optional(),
-      }),
-    },
-    async ({ query, limit }) => {
-      try {
-        requireScope(person, 'result:read');
-        return ok(JSON.stringify(searchResults(person, query ?? '', limit ?? 10), null, 2));
-      } catch (error) {
-        return fail(error instanceof Error ? error.message : String(error));
-      }
-    },
-  );
+  for (const tool of TOOL_DEFS) {
+    server.registerTool(
+      tool.name,
+      { title: tool.title, description: tool.description, inputSchema: tool.inputSchema },
+      async (input) => {
+        try {
+          return await tool.run({ person, input: input ?? {} });
+        } catch (error) {
+          return fail(error instanceof Error ? error.message : String(error));
+        }
+      },
+    );
+  }
 }
 
 const buildServer = (ctx) => {
   const personId = ctx.authInfo?.clientId;
   const person = personId ? peopleById.get(personId) : undefined;
   if (!person) throw new Error('unknown authenticated person');
-  const server = new McpServer({
-    name: 'capcloud',
-    version: '0.2.0',
-  });
+  const server = new McpServer({ name: 'capcloud', version: '0.2.0' });
   const authScopes = Array.isArray(ctx.authInfo?.scopes) ? ctx.authInfo.scopes : person.scopes;
   registerTools(server, { ...person, scopes: authScopes, tokenId: ctx.authInfo?.tokenId });
   return server;
@@ -336,18 +285,6 @@ const app = createMcpExpressApp();
 const auth = requireBearerAuth({ verifier, expectedResource: MCP_URL });
 const nodeHandler = toNodeHandler(handler);
 
-const UPLOAD_ROOT = path.join(DATA_DIR, 'uploads');
-fs.mkdirSync(UPLOAD_ROOT, { recursive: true });
-const uploads = new Map();
-
-function safeRel(value) {
-  const rel = path.posix.normalize(String(value).replaceAll('\\', '/')).replace(/^\/+/, '');
-  if (!rel || rel.startsWith('..') || path.posix.isAbsolute(rel) || /^[a-zA-Z]:/.test(rel)) {
-    throw new Error(`invalid file path: ${value}`);
-  }
-  return rel;
-}
-
 function apiPerson(req, res) {
   const personId = req.auth?.clientId;
   const person = personId ? peopleById.get(personId) : undefined;
@@ -358,192 +295,77 @@ function apiPerson(req, res) {
   return person;
 }
 
-function apiError(res, status, message, extra = {}) {
-  res.status(status).json({ error: message, ...extra });
+function legacyScope(scope) {
+  return (req, res, next) => {
+    if (!req.auth?.scopes?.includes(scope)) {
+      return res.status(403).json({ error: `scope required: ${scope}` });
+    }
+    next();
+  };
 }
 
-app.post('/api/uploads/init', auth, express.json({ limit: '2mb' }), (req, res) => {
+// 兼容旧 CLI 路径：Bearer Token 直连上传。响应结构与既有测试保持字节级一致。
+app.post('/api/uploads/init', auth, legacyScope('result:sync'), express.json({ limit: '2mb' }), (req, res) => {
   const person = apiPerson(req, res);
   if (!person) return;
-  if (!person.scopes.includes('result:sync')) return apiError(res, 403, 'result:sync scope required');
-
-  const body = req.body ?? {};
-  if (!/^[a-zA-Z0-9._-]{1,80}$/.test(String(body.run_id ?? ''))) {
-    return apiError(res, 400, 'run_id only allows letters, numbers, dot, underscore, hyphen (max 80)');
-  }
-  if (!['private', 'team', 'company'].includes(body.visibility ?? 'private')) {
-    return apiError(res, 400, 'visibility must be private, team, or company');
-  }
-  if (!Array.isArray(body.files) || body.files.length === 0 || body.files.length > 200) {
-    return apiError(res, 400, 'files must be an array of 1..200');
-  }
-
-  const uploadId = `up_${crypto.randomBytes(12).toString('hex')}`;
-  const dir = path.join(UPLOAD_ROOT, uploadId);
-  fs.mkdirSync(dir, { recursive: true });
-  try {
-    const files = body.files.map((file, index) => {
-      const rel = safeRel(file.path);
-      const size = Number(file.size);
-      if (!Number.isInteger(size) || size < 0) throw new Error(`invalid size for ${rel}`);
-      const fileId = `f${index}`;
-      const tempPath = path.join(dir, `${fileId}.part`);
-      if (size === 0) fs.writeFileSync(tempPath, '');
-      return {
-        fileId,
-        path: rel,
-        size,
-        sha256: String(file.sha256 ?? ''),
-        mime: String(file.mime ?? 'application/octet-stream'),
-        received: 0,
-        tempPath,
-      };
-    });
-    uploads.set(uploadId, {
-      id: uploadId,
-      personId: person.id,
-      runId: String(body.run_id),
-      task: String(body.task ?? ''),
-      agent: String(body.agent ?? ''),
-      summary: String(body.summary ?? ''),
-      capabilityPack: String(body.capability_pack ?? 'solo-to-team@0.2.0'),
-      acceptance: body.acceptance ?? { status: 'not_run', checklist: [] },
-      visibility: body.visibility ?? 'private',
-      notes: String(body.notes ?? ''),
-      files,
-    });
-    res.status(201).json({
-      upload_id: uploadId,
-      run_id: String(body.run_id),
-      files: files.map((file) => ({
-        file_id: file.fileId,
-        path: file.path,
-        size: file.size,
-        sha256: file.sha256,
-        received: 0,
-      })),
-    });
-  } catch (error) {
-    fs.rmSync(dir, { recursive: true, force: true });
-    apiError(res, 400, error instanceof Error ? error.message : String(error));
-  }
+  const outcome = initUpload(person, req.body ?? {});
+  res.status(outcome.status).json(outcome.json);
 });
 
 app.put(
   '/api/uploads/:uploadId/files/:fileId',
   auth,
+  legacyScope('result:sync'),
   express.raw({ type: 'application/octet-stream', limit: '50mb' }),
   (req, res) => {
     const person = apiPerson(req, res);
     if (!person) return;
-    const session = uploads.get(req.params.uploadId);
-    if (!session) return apiError(res, 404, 'upload session not found');
-    if (session.personId !== person.id) return apiError(res, 403, 'upload belongs to another person');
-    const file = session.files.find((item) => item.fileId === req.params.fileId);
-    if (!file) return apiError(res, 404, 'file not found in upload session');
-    const chunk = req.body;
-    if (!Buffer.isBuffer(chunk)) return apiError(res, 400, 'raw application/octet-stream body required');
-    const offset = Number(req.query.offset ?? 0);
-    if (!Number.isInteger(offset) || offset !== file.received) {
-      return apiError(res, 409, 'offset mismatch', { expected_offset: file.received });
-    }
-    if (file.received + chunk.length > file.size) {
-      return apiError(res, 400, 'chunk exceeds declared file size');
-    }
-    fs.appendFileSync(file.tempPath, chunk);
-    file.received += chunk.length;
-    res.json({ file_id: file.fileId, received: file.received, size: file.size, done: file.received === file.size });
+    const outcome = writeUploadChunk(person, req.params.uploadId, req.params.fileId, req.body, req.query.offset);
+    res.status(outcome.status).json(outcome.json);
   },
 );
 
-app.get('/api/uploads/:uploadId', auth, (req, res) => {
+app.get('/api/uploads/:uploadId', auth, legacyScope('result:sync'), (req, res) => {
   const person = apiPerson(req, res);
   if (!person) return;
-  const session = uploads.get(req.params.uploadId);
-  if (!session) return apiError(res, 404, 'upload session not found');
-  if (session.personId !== person.id) return apiError(res, 403, 'upload belongs to another person');
-  res.json({
-    upload_id: session.id,
-    run_id: session.runId,
-    files: session.files.map((file) => ({ file_id: file.fileId, path: file.path, size: file.size, received: file.received, done: file.received === file.size })),
-  });
+  const outcome = getUpload(person, req.params.uploadId);
+  res.status(outcome.status).json(outcome.json);
 });
 
-app.post('/api/uploads/:uploadId/complete', auth, (req, res) => {
+app.post('/api/uploads/:uploadId/complete', auth, legacyScope('result:sync'), (req, res) => {
   const person = apiPerson(req, res);
   if (!person) return;
-  const session = uploads.get(req.params.uploadId);
-  if (!session) return apiError(res, 404, 'upload session not found');
-  if (session.personId !== person.id) return apiError(res, 403, 'upload belongs to another person');
-
-  for (const file of session.files) {
-    if (file.received !== file.size) return apiError(res, 409, 'upload incomplete', { file_id: file.fileId, received: file.received, size: file.size });
-    const actual = fs.existsSync(file.tempPath) ? sha256(fs.readFileSync(file.tempPath)) : '';
-    if (!actual || (file.sha256 && actual !== file.sha256)) {
-      return apiError(res, 422, 'file hash mismatch', { file_id: file.fileId, expected: file.sha256, actual });
-    }
-    file.actualSha256 = actual;
-  }
-
-  const base = path.join(RESULTS_DIR, person.id, session.runId);
-  fs.mkdirSync(base, { recursive: true });
-  const artifacts = [];
-  try {
-    for (const file of session.files) {
-      const target = path.join(base, ...file.path.split('/'));
-      if (!target.startsWith(base + path.sep)) throw new Error(`path escapes result dir: ${file.path}`);
-      fs.mkdirSync(path.dirname(target), { recursive: true });
-      fs.renameSync(file.tempPath, target);
-      artifacts.push({
-        name: file.path,
-        sha256: file.actualSha256,
-        size: file.size,
-        mime: file.mime,
-        kind: 'file',
-        path: path.relative(RESULTS_DIR, target).replaceAll('\\', '/'),
-        source_path: file.path,
-        upload_status: 'complete',
-      });
-    }
-
-    const manifestSha256 = sha256(JSON.stringify(artifacts));
-
-    const payload = {
-      run_id: session.runId,
-      person_id: person.id,
-      person_name: person.name,
-      team: person.team,
-      task: session.task,
-      agent: session.agent,
-      summary: session.summary,
-      capability_pack: session.capabilityPack,
-      artifacts,
-      manifest_sha256: manifestSha256,
-      acceptance: session.acceptance,
-      visibility: session.visibility,
-      notes: session.notes,
-      finished_at: new Date().toISOString(),
-    };
-    const id = recordResult(person, payload);
-    recordAudit(person.id, req.auth?.tokenId ?? null, 'uploads.complete', true, `${session.runId} ${artifacts.length} files`);
-    fs.rmSync(path.join(UPLOAD_ROOT, session.id), { recursive: true, force: true });
-    uploads.delete(session.id);
-    res.json({ id, run_id: session.runId, visibility: session.visibility, artifacts, path: `data/results/${person.id}/${session.runId}` });
-  } catch (error) {
-    apiError(res, 500, error instanceof Error ? error.message : String(error));
-  }
+  const outcome = completeUpload(person, req.params.uploadId, req.auth?.tokenId ?? null);
+  res.status(outcome.status).json(outcome.json);
 });
 
 const indexStats = syncKnowledgeIndex();
 console.error(`[capcloud] knowledge index: ${indexStats.docs} docs / ${indexStats.chunks} chunks`);
 
 app.get('/health', (_req, res) => {
-  res.json({ ok: true, service: 'capcloud', version: '0.2.0' });
+  res.json({ ok: true, service: 'capcloud', version: '0.3.0' });
 });
 app.all('/mcp', auth, (req, res) => void nodeHandler(req, res, req.body));
+
+mountApiV1(app, { peopleById, toolRegistry: TOOL_REGISTRY, mcpUrl: MCP_URL.href });
+
+// 浏览器前端：生产构建产物 single-origin 提供，避免 CORS 与跨站 cookie 问题。
+const WEB_DIST = process.env.CAPCLOUD_WEB_DIST
+  ? path.resolve(process.env.CAPCLOUD_WEB_DIST)
+  : path.join(ROOT, 'web', 'dist');
+if (fs.existsSync(path.join(WEB_DIST, 'index.html'))) {
+  app.use(express.static(WEB_DIST, { index: false, maxAge: '1h' }));
+  app.get(/^\/(?!api|mcp|health).*/, (_req, res) => {
+    res.sendFile(path.join(WEB_DIST, 'index.html'));
+  });
+  console.error(`[capcloud] web ui: ${WEB_DIST}`);
+} else {
+  console.error(`[capcloud] web ui not built yet: ${WEB_DIST}`);
+}
 
 app.listen(PORT, HOST, () => {
   console.error(`[capcloud] listening on ${MCP_URL.href}`);
   console.error(`[capcloud] health: http://${HOST}:${PORT}/health`);
 });
 
+export { TOOL_REGISTRY, app };

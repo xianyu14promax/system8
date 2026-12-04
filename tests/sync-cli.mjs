@@ -1,9 +1,11 @@
+import './test-bootstrap.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { demoToken } from './demo-people.mjs';
+import { RESULTS_DIR } from '../src/paths.mjs';
 
 const execFileAsync = promisify(execFile);
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -55,7 +57,7 @@ try {
   if (complete.visibility !== 'team') throw new Error('visibility mismatch');
   for (const artifact of complete.artifacts) {
     if (!/^[0-9a-f]{64}$/.test(artifact.sha256)) throw new Error(`bad sha256 for ${artifact.name}`);
-    const disk = path.join(ROOT, 'data', 'results', 'alice', runName, ...artifact.name.split('/'));
+    const disk = path.join(RESULTS_DIR, 'alice', runName, ...artifact.name.split('/'));
     if (!fs.existsSync(disk)) throw new Error(`missing result file ${artifact.name}`);
   }
   console.log(`sync CLI: 3/3 checks passed (${complete.artifacts.length} files)`);

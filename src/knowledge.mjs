@@ -340,3 +340,61 @@ export function searchKnowledge(person, query, options = {}, legacyLimit) {
     items,
   };
 }
+
+function shapeDoc(row) {
+  return {
+    doc_id: row.id,
+    source: row.source,
+    title: row.title,
+    collection: row.collection,
+    visibility: row.visibility,
+    team: row.team,
+    owner: row.owner,
+    content_hash: row.content_hash,
+    version: String(row.content_hash).slice(0, 12),
+    updated_at: row.updated_at,
+  };
+}
+
+export function listKnowledgeDocs(person, options = {}) {
+  const collection = String(options.collection ?? '').trim();
+  const rows = getDb().prepare('SELECT * FROM kb_docs ORDER BY collection, title').all();
+  return rows
+    .filter((row) => canReadKnowledge(person, row))
+    .filter((row) => !collection || row.collection === collection)
+    .map(shapeDoc);
+}
+
+export function listKnowledgeCollections(person) {
+  const rows = getDb().prepare('SELECT collection, visibility, team, owner FROM kb_docs').all();
+  const map = new Map();
+  for (const row of rows) {
+    if (!canReadKnowledge(person, row)) continue;
+    const entry = map.get(row.collection) ?? { collection: row.collection, docs: 0, visibilities: new Set() };
+    entry.docs += 1;
+    entry.visibilities.add(row.visibility);
+    map.set(row.collection, entry);
+  }
+  return [...map.values()]
+    .map((entry) => ({
+      collection: entry.collection,
+      docs: entry.docs,
+      // 集合级展示只暴露"这组文档允许的可见性"，不暴露个人归属之外的信息。
+      visibility: entry.visibilities.size === 1 ? [...entry.visibilities][0] : 'mixed',
+    }))
+    .sort((a, b) => a.collection.localeCompare(b.collection));
+}
+
+export function getKnowledgeDoc(person, docId) {
+  const row = getDb().prepare('SELECT * FROM kb_docs WHERE id = ?').get(String(docId));
+  if (!row) return null;
+  if (!canReadKnowledge(person, row)) return null;
+  const chunks = getDb().prepare(
+    'SELECT seq, heading, body FROM kb_chunks WHERE doc_id = ? ORDER BY seq',
+  ).all(row.id);
+  return {
+    ...shapeDoc(row),
+    body: chunks.map((chunk) => chunk.body).join('\n\n'),
+    chunks: chunks.map((chunk) => ({ seq: chunk.seq, heading: chunk.heading, chars: [...chunk.body].length })),
+  };
+}

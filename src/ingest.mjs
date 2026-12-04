@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { KNOWLEDGE_DIR } from './paths.mjs';
+import { resolveWithin } from './safe-paths.mjs';
 import { syncKnowledgeIndex } from './knowledge.mjs';
 
 function sha256(value) {
@@ -107,6 +108,13 @@ const collection = args.collection ?? (
     : visibility === 'team' ? `team-${args.team}`
       : `person-${args.owner}`
 );
+let collectionDir;
+try {
+  collectionDir = resolveWithin(KNOWLEDGE_DIR, String(collection), '知识集合目录');
+} catch (error) {
+  console.error(`invalid collection: ${error.message}`);
+  process.exit(2);
+}
 
 const source = args._[0];
 const files = fs.statSync(source).isDirectory() ? walk(source) : [source];
@@ -135,7 +143,7 @@ for (const file of files) {
     updated_at: new Date().toISOString().slice(0, 10),
   };
   const markdown = ensureMarkdown(raw, meta);
-  const target = path.join(KNOWLEDGE_DIR, collection, `${slugify(title)}-${hash.slice(0, 8)}.md`);
+  const target = resolveWithin(collectionDir, `${slugify(title)}-${hash.slice(0, 8)}.md`, '知识文件名');
 
   if (args['dry-run']) {
     results.push({ file, status: 'dry-run', target: path.relative(KNOWLEDGE_DIR, target), title, visibility, collection });

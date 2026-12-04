@@ -6,14 +6,22 @@
   "description": "能力云 V1 最小原型：云端按权限下发记忆、知识、技能、验收标准，员工 Agent 通过 MCP 取用并回传结果。",
   "scripts": {
     "start": "node src/server.mjs",
-    "test": "node tests/mcp-smoke.mjs && node tests/token-lifecycle.mjs && node tests/rate-limit.mjs && node tests/sync-cli.mjs",
-    "test:smoke": "node tests/mcp-smoke.mjs",
-    "test:token": "node tests/token-lifecycle.mjs",
-    "test:rate": "node tests/rate-limit.mjs",
-    "test:sync": "node tests/sync-cli.mjs",
+    "test": "node --import ./tests/test-bootstrap.mjs tests/run-isolated.mjs && node --import ./tests/test-bootstrap.mjs tests/api-v1.mjs",
+    "test:smoke": "node --import ./tests/test-bootstrap.mjs tests/mcp-smoke.mjs",
+    "test:token": "node --import ./tests/test-bootstrap.mjs tests/token-lifecycle.mjs",
+    "test:rate": "node --import ./tests/test-bootstrap.mjs tests/rate-limit.mjs",
+    "test:sync": "node --import ./tests/test-bootstrap.mjs tests/sync-cli.mjs",
+    "test:result-search": "node --import ./tests/test-bootstrap.mjs tests/result-search.mjs",
+    "verify": "node src/verify-result.mjs",
     "ingest": "node src/ingest.mjs",
     "sync": "node src/sync.mjs",
-    "token": "node src/token.mjs"
+    "token": "node src/token.mjs",
+    "test:isolated": "node --import ./tests/test-bootstrap.mjs tests/run-isolated.mjs",
+    "test:run-id": "node --import ./tests/test-bootstrap.mjs tests/run-id-safety.mjs",
+    "test:path": "node --import ./tests/test-bootstrap.mjs tests/path-safety.mjs",
+    "test:scope": "node --import ./tests/test-bootstrap.mjs tests/scope-matrix.mjs",
+    "test:redact": "node --import ./tests/test-bootstrap.mjs tests/log-redaction.mjs",
+    "test:api": "node --import ./tests/test-bootstrap.mjs tests/api-v1.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/client": "^2.4.0",

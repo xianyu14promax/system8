@@ -1,3 +1,4 @@
+import './test-bootstrap.mjs';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { getDb } from '../src/store.mjs';
