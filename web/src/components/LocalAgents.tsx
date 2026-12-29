@@ -17,7 +17,7 @@ function errText(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
 }
 
-/** 本机 Agent 管理：五种引擎统一入口，未就绪引擎只展示说明不可创建。 */
+/** 本机 Agent 管理：五种引擎统一入口，当前未就绪引擎只展示说明不可创建。 */
 export function LocalAgentsPanel() {
   const runtime = useChatRuntime();
   const bots = useAgentBots();
@@ -66,7 +66,7 @@ export function LocalAgentsPanel() {
     if (!cleanName) { toast.push('先给这个本机 Agent 起个名字。', 'error', '还差名字'); return; }
     if (!cleanDir) { toast.push('填一个它能工作的目录。', 'error', '还差工作目录'); return; }
     if (!currentEngine) { toast.push('请选择一个本机引擎。', 'error', '还没选引擎'); return; }
-    if (!currentEngine.usable) { toast.push(currentEngine.note || '该引擎启动未就绪，先修复本机安装。', 'error', '启动未就绪'); return; }
+    if (!currentEngine.usable) { toast.push(currentEngine.note || '该引擎当前未就绪，请稍后再试。', 'error', '未就绪'); return; }
     if (cleanModel && !validateHarnessModel(harness, cleanModel)) { toast.push('模型名不能包含空格或特殊符号', 'error', '模型名不合法'); return; }
     setSaving(true);
     try {
@@ -86,7 +86,7 @@ export function LocalAgentsPanel() {
     <div className="agent-panel" data-testid="local-agents-panel">
       <div className="agent-panel-head">
         <span className="tag">本机 Agent</span>
-        <span className="tiny muted">五个本机引擎统一管理；未安装的不显示，启动未就绪的灰显并说明原因</span>
+        <span className="tiny muted">五个本机引擎统一管理；未安装的不显示，当前不可用的会灰显并说明原因</span>
         <button type="button" className="btn btn-sm" data-testid="local-agent-new-btn" onClick={() => setOpen(true)}>新建本机 Agent</button>
       </div>
       {(bots.data?.items?.length ?? 0) === 0 ? (

@@ -33,7 +33,7 @@ import {
 import type { KnowledgeDoc, Workspace } from '../lib/types';
 import { streamChatTurn, type ChatPart } from '../lib/chat-stream';
 import { filterDuplicateStageTexts, formatSkillChipText, parseChatMode, partitionInputRefs, shouldShowAgentLive, shouldSuppressDeliverySummary, slashQueryOf, stripSlashToken, toolDisplayLabel } from '../lib/workbuddy-closure';
-import { engineHintOf, harnessLabelOf, permissionNoteOf, resolveCliModelControl, validateHarnessModel } from '../lib/multiharness';
+import { buildModelSelectOptions, engineHintOf, harnessLabelOf, permissionNoteOf, resolveCliModelControl, resolveModelSelectChange, validateHarnessModel, type ResolvedModelControl } from '../lib/multiharness';
 import {
   ActivityTimeline,
   AgentReasoning,
@@ -832,11 +832,23 @@ function mergeUserMessagesIntoLive(liveList: ChatMessage[], serverList: ChatMess
   return out;
 }
 
-function TurnProcessBlock({ message, items, approvals = [], onApprovalChanged }: { message: ChatMessage; items?: TurnProcessItem[]; approvals?: ChatMessage[]; onApprovalChanged?: () => void }) {
+function TurnProcessBlock({ message, items, approvals = [], pendingCount = 0, onApprovalChanged }: { message: ChatMessage; items?: TurnProcessItem[]; approvals?: ChatMessage[]; pendingCount?: number; onApprovalChanged?: () => void }) {
   const processItems = items ?? filterDuplicateStageTexts(buildTurnView(message).processItems);
   const streaming = message.status === 'streaming';
-  if (processItems.length === 0 && !streaming && approvals.length === 0) return null;
-  const [open, setOpen] = useState(() => processItems.length <= 20);
+  const [open, setOpen] = useState(() => pendingCount > 0 ? false : processItems.length <= 20);
+  const userToggledRef = useRef(false);
+  const prevPendingRef = useRef(pendingCount);
+  useEffect(() => {
+    const prev = prevPendingRef.current;
+    if (pendingCount > 0 && prev === 0) {
+      userToggledRef.current = false;
+      setOpen(false);
+    } else if (pendingCount === 0 && prev > 0 && !userToggledRef.current) {
+      setOpen(processItems.length <= 20);
+    }
+    prevPendingRef.current = pendingCount;
+  }, [pendingCount, processItems.length]);
+  if (processItems.length === 0 && !streaming && approvals.length === 0 && pendingCount === 0) return null;
   const lastItem = processItems[processItems.length - 1];
   const summary = streaming
     ? `正在执行…${lastItem?.label ? ` · ${String(lastItem.label).slice(0, 24)}` : ''}`
@@ -869,36 +881,178 @@ function TurnProcessBlock({ message, items, approvals = [], onApprovalChanged }:
     );
   };
   return (
-    <ActivityTimeline
-      className="s8-turn-timeline"
-      data-testid="chat-turn-timeline"
-      summary={summary}
-      open={open}
-      onOpenChange={setOpen}
-      showToggle={processItems.length > 0 || approvals.length > 0}
-    >
-      <div className="s8-turn-parts">
-        {processItems.map((item) => (
-          item.type === 'thinking' ? (
-            <AgentReasoning key={item.id} status={streaming ? 'running' : 'completed'} label="深度思考" defaultOpen={false}>
-              <div className="s8-thinking-text">{item.text || ''}</div>
-            </AgentReasoning>
-          ) : item.type === 'text' ? (
-            <div key={item.id} className="s8-part-text" data-testid="chat-part-text">{item.text || ''}</div>
-          ) : (
-            <Fragment key={item.id}>
-              <div className="s8-part-tool" data-testid="chat-part-tool" title={item.detail || item.label || item.tool || undefined}>
-                <span className="s8-part-tool-icon" aria-hidden="true">{toolIconOf(item.tool)}</span>
-                <span className="s8-part-tool-label">{toolDisplayLabel(item)}</span>
-              </div>
-              {approvalsByTool.get(item.id)?.map(renderApproval)}
-            </Fragment>
-          )
-        ))}
-        {orphanApprovals.map(renderApproval)}
-      </div>
-    </ActivityTimeline>
+    <>
+      <ActivityTimeline
+        className="s8-turn-timeline"
+        data-testid="chat-turn-timeline"
+        summary={summary}
+        open={open}
+        onOpenChange={(next) => { userToggledRef.current = true; setOpen(next); }}
+        showToggle={processItems.length > 0 || approvals.length > 0 || pendingCount > 0}
+      >
+        <div className="s8-turn-parts">
+          {processItems.map((item) => (
+            item.type === 'thinking' ? (
+              <AgentReasoning key={item.id} status={streaming ? 'running' : 'completed'} label="深度思考" defaultOpen={false}>
+                <div className="s8-thinking-text">{item.text || ''}</div>
+              </AgentReasoning>
+            ) : item.type === 'text' ? (
+              <div key={item.id} className="s8-part-text" data-testid="chat-part-text">{item.text || ''}</div>
+            ) : (
+              <Fragment key={item.id}>
+                <div className="s8-part-tool" data-testid="chat-part-tool" title={item.detail || item.label || item.tool || undefined}>
+                  <span className="s8-part-tool-icon" aria-hidden="true">{toolIconOf(item.tool)}</span>
+                  <span className="s8-part-tool-label">{toolDisplayLabel(item)}</span>
+                </div>
+                {approvalsByTool.get(item.id)?.map(renderApproval)}
+              </Fragment>
+            )
+          ))}
+          {open && orphanApprovals.map(renderApproval)}
+        </div>
+      </ActivityTimeline>
+      {!open && approvals.map(renderApproval)}
+    </>
   );
+}
+
+function MemberModelControl({
+  member,
+  mc,
+  disabled = false,
+  selectTestId,
+  customTestId,
+  title,
+  variant,
+  onSaveModel,
+}: {
+  member: ChatMember;
+  mc: ResolvedModelControl;
+  disabled?: boolean;
+  selectTestId: string;
+  customTestId: string;
+  title?: string;
+  variant: 'composer' | 'inspector';
+  onSaveModel: (member: ChatMember, model: string) => Promise<boolean>;
+}) {
+  const toast = useToast();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  useEffect(() => {
+    setEditing(false);
+    setDraft('');
+    setSaving(false);
+    savingRef.current = false;
+  }, [member.id]);
+  const currentModel = String(member.model || '');
+  const options = buildModelSelectOptions(mc, currentModel);
+
+  const saveCustom = async () => {
+    if (savingRef.current) return;
+    const next = draft.trim();
+    if (!next) {
+      setDraft('');
+      setEditing(false);
+      return;
+    }
+    if (!validateHarnessModel(member.harness, next)) {
+      toast.push('模型名不能包含空格或特殊符号', 'error', '模型名不合法');
+      return;
+    }
+    if (next === currentModel) {
+      setDraft('');
+      setEditing(false);
+      return;
+    }
+    savingRef.current = true;
+    setSaving(true);
+    try {
+      const ok = await onSaveModel(member, next);
+      if (ok) {
+        setDraft('');
+        setEditing(false);
+      }
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  };
+
+  if (editing) {
+    return (
+      <div className="chat-model-edit-row">
+        <input
+          className="chat-insp-select chat-model-custom"
+          data-testid={customTestId}
+          value={draft}
+          placeholder="输入模型 ID"
+          title="输入模型 ID，回车或失焦保存"
+          disabled={saving}
+          onChange={(event) => setDraft(event.target.value)}
+          onBlur={() => { void saveCustom(); }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              event.currentTarget.blur();
+            } else if (event.key === 'Escape') {
+              event.preventDefault();
+              setDraft('');
+              setEditing(false);
+            }
+          }}
+        />
+        <button
+          type="button"
+          className="wsx-btn wsx-btn--sm chat-model-back-btn"
+          data-testid={`${customTestId}-back`}
+          aria-label="返回选择模型"
+          disabled={saving}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => { setDraft(''); setEditing(false); }}
+        >
+          返回
+        </button>
+      </div>
+    );
+  }
+
+  const selectEl = (
+    <select
+      className={variant === 'inspector' ? 'chat-insp-select' : undefined}
+      data-testid={selectTestId}
+      value={currentModel}
+      title={title || `${member.name} 的模型（${harnessLabelOf(member.harness, member.harness_label)}）`}
+      disabled={disabled}
+      onChange={(event) => {
+        const next = resolveModelSelectChange(event.target.value, currentModel);
+        if (next.mode === 'edit') {
+          setDraft(next.draft);
+          setEditing(true);
+          return;
+        }
+        setDraft('');
+        void onSaveModel(member, next.model);
+      }}
+    >
+      {options.map((option) => (
+        <option key={option.value} value={option.value}>{option.label}</option>
+      ))}
+    </select>
+  );
+
+  if (variant === 'composer') {
+    return (
+      <span className="chat-model-single chat-model-single--composer">
+        <label className="chat-inline-select chat-model-select chat-model-select--cli">
+          <span className="sr-only">当前模型</span>
+          {selectEl}
+        </label>
+      </span>
+    );
+  }
+  return <span className="chat-model-single chat-model-single--inspector">{selectEl}</span>;
 }
 
 function UserRefChip({ item }: { item: { id?: string; label?: string; title?: string; name?: string } }) {
@@ -957,9 +1111,8 @@ export function ChatThread({
   const [liveMembers, setLiveMembers] = useState<Record<string, MemberLive>>({});
   const [busy, setBusy] = useState(false);
   const [modelBusy, setModelBusy] = useState(false);
-  const modelQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const modelQueueRef = useRef<Promise<boolean>>(Promise.resolve(true));
   const modelPendingRef = useRef(0);
-  const [customModelDraft, setCustomModelDraft] = useState<Record<string, string>>({});
   const [stopping, setStopping] = useState(false);
   const [draft, setDraft] = useState('');
   const [pendingRefs, setPendingRefs] = useState<RefChip[]>([]);
@@ -1263,7 +1416,7 @@ export function ChatThread({
   const send = async (override?: string, keepRefs = false) => {
     const content = (override ?? draft).trim();
     if (!content) return;
-    // 从输入框发送（keepRefs=true）保留本轮 @ 引用的资料 / 斜杠技能；从 ?send= 自动代发不带引用
+    // 从输入框发送（keepRefs=true）保留这次 @ 引用的资料 / 斜杠技能；从 ?send= 自动代发不带引用
     const chosenRefs = override && !keepRefs ? [] : pendingRefs.map((ref) => ref.id);
     const { inputRefs: refs, skillRefs } = partitionInputRefs(chosenRefs);
     const quotesPayload = quoteDrafts.map(({ text, note, label }) => ({ text, note, label }));
@@ -1462,26 +1615,29 @@ export function ChatThread({
     }
   };
 
-  const changeCliModel = (member: ChatMember, nextModel: string) => {
+  const changeCliModel = (member: ChatMember, nextModel: string): Promise<boolean> => {
     const modelVal = String(nextModel ?? '').trim();
     if (modelVal && !validateHarnessModel(member.harness, modelVal)) {
       toast.push('模型名不能包含空格或特殊符号', 'error', '模型名不合法');
-      return;
+      return Promise.resolve(false);
     }
-    if (String(member.model || '') === modelVal) return;
+    if (String(member.model || '') === modelVal) return Promise.resolve(true);
     modelPendingRef.current += 1;
     setModelBusy(true);
-    modelQueueRef.current = modelQueueRef.current.catch(() => undefined).then(async () => {
+    modelQueueRef.current = modelQueueRef.current.catch(() => false).then(async () => {
       try {
         await updateMember.mutateAsync({ memberId: member.id, model: modelVal });
         toast.push('后面的回复会用新模型，前面记录保留。', 'ok', '模型已切换');
+        return true;
       } catch (error) {
         toast.push(errorMessageOf(error, '切换失败'), 'error', '切换失败');
+        return false;
       }
     }).finally(() => {
       modelPendingRef.current -= 1;
       if (modelPendingRef.current <= 0) setModelBusy(false);
     });
+    return modelQueueRef.current;
   };
 
   const insertMention = (name: string) => {
@@ -1501,7 +1657,7 @@ export function ChatThread({
   const addCatalogItem = async (item: AgentCatalogItem) => {
     try {
       if (item.kind === 'cli' && !item.bot_id && item.usable === false) {
-        toast.push(item.note || '该引擎启动未就绪，先修复本机安装。', 'error', '启动未就绪');
+        toast.push(item.note || '该引擎启动未就绪，请稍后再试。', 'error', '启动未就绪');
         return;
       }
       if (item.kind === 'cli' && item.bot_id) {
@@ -1674,9 +1830,6 @@ export function ChatThread({
   const cliModelControl = soleMember && soleMember.kind === 'cli'
     ? resolveCliModelControl(soleMember, detail.data)
     : { options: [], defaultModel: '', supportsCustom: false, current: '' };
-  const cliModelChoices = cliModelControl.options;
-  const cliModelSupportsCustom = cliModelControl.supportsCustom;
-  const customModelOf = (member: ChatMember) => customModelDraft[member.id] ?? String(member.model || '');
   // 工作模式（会话级）：旧数据没有 chat_mode 时按「直接干」处理
   const currentChatMode = parseChatMode(conversation.chat_mode);
   // 输入框 placeholder 保持原样，不随模式塞说明文字（模式语义由左下下拉的 title/选项承载）
@@ -1875,7 +2028,7 @@ export function ChatThread({
                     {stageLabel && <span className={`chat-stage chat-stage--${message.stage} s8-stage-text`} data-testid="chat-stage-badge">{stageLabel}</span>}
                     {engineTag && <span className="s8-turn-engine">{engineTag}</span>}
                   </div>
-                  <TurnProcessBlock message={message} items={view.processItems} approvals={decidedTurnApprovals} onApprovalChanged={() => void detail.refetch()} />
+                  <TurnProcessBlock message={message} items={view.processItems} approvals={decidedTurnApprovals} pendingCount={pendingTurnApprovals.length} onApprovalChanged={() => void detail.refetch()} />
                   {pendingTurnApprovals.map((approval) => {
                     const approvalId = String(approval.meta?.approval_id || approval.id || '');
                     return (
@@ -1972,7 +2125,7 @@ export function ChatThread({
           {queueItems.length > 0 && (
             <div className="chat-queue-bar" data-testid="chat-queue-bar">
               <div className="chat-queue-head">
-                <span className="chat-queue-title">排队中（{queueItems.length}）· 本轮完成后自动处理</span>
+                <span className="chat-queue-title">排队中（{queueItems.length}）· 这条完成后自动处理</span>
                 <button type="button" className="chat-queue-clear" data-testid="chat-queue-clear" onClick={() => void clearQueue()}>清空</button>
               </div>
               {queueItems.map((item, index) => (
@@ -2265,44 +2418,15 @@ export function ChatThread({
                     </select>
                   </label>
                 ) : cliModelSelectOn && soleMember ? (
-                  <span className="chat-model-control">
-                    <label className="chat-inline-select chat-model-select chat-model-select--cli">
-                      <span className="sr-only">当前模型</span>
-                      <select
-                        data-testid="chat-model-switch"
-                        value={soleMember.model || ''}
-                        disabled={busy || modelBusy || updateMember.isPending}
-                        onChange={(event) => void changeCliModel(soleMember, event.target.value)}
-                      >
-                        <option value="">默认（跟随引擎配置）</option>
-                        {cliModelChoices.map((option) => (
-                          <option key={option.key} value={option.key}>{option.label}</option>
-                        ))}
-                        {soleMember.model && !cliModelChoices.some((option) => option.key === soleMember.model) && (
-                          <option value={soleMember.model}>{soleMember.model}</option>
-                        )}
-                      </select>
-                    </label>
-                    {cliModelSupportsCustom && (
-                      <input
-                        className="chat-insp-select chat-model-custom"
-                        data-testid="chat-model-custom"
-                        value={customModelOf(soleMember)}
-                        placeholder="或输入模型 ID"
-                        title={`${harnessLabelOf(soleMember.harness, soleMember.harness_label)} 模型 ID，失焦或回车保存`}
-                        onChange={(event) => setCustomModelDraft((prev) => ({ ...prev, [soleMember.id]: event.target.value }))}
-                        onBlur={(event) => {
-                          const next = event.target.value.trim();
-                          if (validateHarnessModel(soleMember.harness, next) === false) {
-                            toast.push('模型名不能包含空格或特殊符号', 'error', '模型名不合法');
-                            return;
-                          }
-                          if (next && next !== String(soleMember.model || '')) void changeCliModel(soleMember, next);
-                        }}
-                        onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); } }}
-                      />
-                    )}
-                  </span>
+                  <MemberModelControl
+                    member={soleMember}
+                    mc={cliModelControl}
+                    variant="composer"
+                    selectTestId="chat-model-switch"
+                    customTestId="chat-model-custom"
+                    disabled={busy || modelBusy || updateMember.isPending}
+                    onSaveModel={changeCliModel}
+                  />
                 ) : null}
                 {isRunning ? (
                   <button type="button" className="chat-send is-stop s8-send-circle" data-testid="chat-stop" aria-label="停止" disabled={stopping} onClick={() => void stop()}>
@@ -2382,41 +2506,16 @@ export function ChatThread({
                           const mc = resolveCliModelControl(member, detail.data);
                           return (
                             <>
-                              <select
-                                className="chat-insp-select"
-                                data-testid={`inspector-model-${member.name}`}
-                                value={member.model || ''}
+                              <MemberModelControl
+                                member={member}
+                                mc={mc}
+                                variant="inspector"
+                                selectTestId={`inspector-model-${member.name}`}
+                                customTestId={`inspector-model-custom-${member.name}`}
                                 title={`${member.name} 的模型（${harnessLabelOf(member.harness, member.harness_label)}）`}
                                 disabled={busy || modelBusy || updateMember.isPending}
-                                onChange={(event) => void changeCliModel(member, event.target.value)}
-                              >
-                                <option value="">默认（跟随引擎配置）</option>
-                                {mc.options.map((option) => (
-                                  <option key={option.key} value={option.key}>{option.label}</option>
-                                ))}
-                                {member.model && !mc.options.some((option) => option.key === member.model) && (
-                                  <option value={member.model}>{member.model}</option>
-                                )}
-                              </select>
-                              {mc.supportsCustom && (
-                                <input
-                                  className="chat-insp-select chat-model-custom"
-                                  data-testid={`inspector-model-custom-${member.name}`}
-                                  value={customModelOf(member)}
-                                  placeholder="或输入模型 ID"
-                                  title="输入模型 ID，失焦或回车保存"
-                                  onChange={(event) => setCustomModelDraft((prev) => ({ ...prev, [member.id]: event.target.value }))}
-                                  onBlur={(event) => {
-                                    const next = event.target.value.trim();
-                                    if (validateHarnessModel(member.harness, next) === false) {
-                                      toast.push('模型名不能包含空格或特殊符号', 'error', '模型名不合法');
-                                      return;
-                                    }
-                                    if (next && next !== String(member.model || '')) void changeCliModel(member, next);
-                                  }}
-                                  onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); } }}
-                                />
-                              )}
+                                onSaveModel={changeCliModel}
+                              />
                               <span className="chat-members-meta chat-perm-note">{permissionNoteOf(member.harness, member.permission)}</span>
                             </>
                           );
@@ -2661,31 +2760,32 @@ export function ChatAssistantPanel({ conversationId, processMessage, onDirectCha
     });
   };
   const [modelBusy, setModelBusy] = useState(false);
-  const modelQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const modelQueueRef = useRef<Promise<boolean>>(Promise.resolve(true));
   const modelPendingRef = useRef(0);
-  const [customModelDraft, setCustomModelDraft] = useState<Record<string, string>>({});
-  const customModelOf = (member: ChatMember) => customModelDraft[member.id] ?? String(member.model || '');
-  const changeCliModel = (member: ChatMember, nextModel: string) => {
+  const changeCliModel = (member: ChatMember, nextModel: string): Promise<boolean> => {
     const modelVal = String(nextModel ?? '').trim();
     if (modelVal && !validateHarnessModel(member.harness, modelVal)) {
       toast.push('模型名不能包含空格或特殊符号', 'error', '模型名不合法');
-      return;
+      return Promise.resolve(false);
     }
-    if (String(member.model || '') === modelVal) return;
+    if (String(member.model || '') === modelVal) return Promise.resolve(true);
     modelPendingRef.current += 1;
     setModelBusy(true);
-    modelQueueRef.current = modelQueueRef.current.catch(() => undefined).then(async () => {
+    modelQueueRef.current = modelQueueRef.current.catch(() => false).then(async () => {
       try {
         await updateMember.mutateAsync({ memberId: member.id, model: modelVal });
         toast.push('后面的回复会用新模型，前面记录保留。', 'ok', '模型已切换');
         void queryClient.invalidateQueries({ queryKey: ['chat', 'conversation', conversationId] });
+        return true;
       } catch (error) {
         toast.push(errorMessageOf(error, '切换失败'), 'error', '切换失败');
+        return false;
       }
     }).finally(() => {
       modelPendingRef.current -= 1;
       if (modelPendingRef.current <= 0) setModelBusy(false);
     });
+    return modelQueueRef.current;
   };
   return (
     <div className="wsx-assist-panel" data-testid="assistant-panel">
@@ -2712,71 +2812,59 @@ export function ChatAssistantPanel({ conversationId, processMessage, onDirectCha
           <div className="wsx-drawer-sec-title">AI 成员</div>
           <ul className="chat-members-list">
             {members.map((member) => (
-              <li key={member.id} data-testid={`inspector-member-${member.id}`}>
-                <span className="chat-members-name">{member.name}{member.running ? ' · 正在工作' : ''}</span>
-                <span className="chat-members-meta">
-                  {member.kind === 'cli'
-                    ? `${harnessLabelOf(member.harness, member.harness_label)} · ${member.permission === 'workspace' ? '工作区可写' : '只读'}`
-                    : member.kind === 'model' ? '模型 · 只读' : '外部 MCP'}
-                </span>
-                {member.kind === 'cli' && (
-                  <select
-                    className="chat-insp-select"
-                    data-testid={`inspector-perm-${member.name}`}
-                    value={member.permission}
-                    title={`${member.name} 的权限档位`}
-                    onChange={(event) => changePermission(member, event.target.value as ChatPermission)}
-                    disabled={permBusy}
-                  >
-                    <option value="read-only">只读</option>
-                    <option value="workspace">可改工作区</option>
-                  </select>
-                )}
+              <li key={member.id} className="chat-member-item" data-testid={`inspector-member-${member.id}`}>
+                <div className="chat-member-row-head">
+                  <div className="chat-member-ident">
+                    <span className="chat-members-name">{member.name}{member.running ? ' · 正在工作' : ''}</span>
+                    <span className="chat-members-meta">
+                      {member.kind === 'cli'
+                        ? harnessLabelOf(member.harness, member.harness_label)
+                        : member.kind === 'model' ? '模型' : '外部 MCP'}
+                    </span>
+                  </div>
+                  {member.kind === 'cli' && (
+                    <select
+                      className="chat-insp-select"
+                      data-testid={`inspector-perm-${member.name}`}
+                      value={member.permission}
+                      title={`${member.name} 的权限档位`}
+                      onChange={(event) => changePermission(member, event.target.value as ChatPermission)}
+                      disabled={permBusy}
+                    >
+                      <option value="read-only">只读</option>
+                      <option value="workspace">可改工作区</option>
+                    </select>
+                  )}
+                </div>
                 {member.kind === 'cli' && (() => {
                   const mc = resolveCliModelControl(member, detail.data);
                   return (
                     <>
-                      <select
-                        className="chat-insp-select"
-                        data-testid={`inspector-model-${member.name}`}
-                        value={member.model || ''}
-                        title={`${member.name} 的模型（${harnessLabelOf(member.harness, member.harness_label)}）`}
-                        disabled={modelBusy || updateMember.isPending}
-                        onChange={(event) => void changeCliModel(member, event.target.value)}
-                      >
-                        <option value="">默认（跟随引擎配置）</option>
-                        {mc.options.map((option) => (
-                          <option key={option.key} value={option.key}>{option.label}</option>
-                        ))}
-                        {member.model && !mc.options.some((option) => option.key === member.model) && (
-                          <option value={member.model}>{member.model}</option>
-                        )}
-                      </select>
-                      {mc.supportsCustom && (
-                        <input
-                          className="chat-insp-select chat-model-custom"
-                          data-testid={`inspector-model-custom-${member.name}`}
-                          value={customModelOf(member)}
-                          placeholder="或输入模型 ID"
-                          title="输入模型 ID，失焦或回车保存"
-                          onChange={(event) => setCustomModelDraft((prev) => ({ ...prev, [member.id]: event.target.value }))}
-                          onBlur={(event) => {
-                            const next = event.target.value.trim();
-                            if (validateHarnessModel(member.harness, next) === false) {
-                              toast.push('模型名不能包含空格或特殊符号', 'error', '模型名不合法');
-                              return;
-                            }
-                            if (next && next !== String(member.model || '')) void changeCliModel(member, next);
-                          }}
-                          onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); } }}
+                      <div className="chat-member-row-model">
+                        <MemberModelControl
+                          member={member}
+                          mc={mc}
+                          variant="inspector"
+                          selectTestId={`inspector-model-${member.name}`}
+                          customTestId={`inspector-model-custom-${member.name}`}
+                          title={`${member.name} 的模型（${harnessLabelOf(member.harness, member.harness_label)}）`}
+                          disabled={modelBusy || updateMember.isPending}
+                          onSaveModel={changeCliModel}
                         />
-                      )}
-                      <span className="chat-members-meta chat-perm-note">{permissionNoteOf(member.harness, member.permission)}</span>
+                      </div>
+                      <div className="chat-member-row-foot">
+                        <span className="chat-members-meta chat-perm-note">{permissionNoteOf(member.harness, member.permission)}</span>
+                        {onDirectChat && (
+                          <button type="button" className="chat-link-btn" data-testid={`inspector-direct-${member.name}`} onClick={() => onDirectChat(member)}>单独聊</button>
+                        )}
+                      </div>
                     </>
                   );
                 })()}
-                {onDirectChat && member.kind !== 'mcp' && (
-                  <button type="button" className="chat-link-btn" data-testid={`inspector-direct-${member.name}`} onClick={() => onDirectChat(member)}>单独聊</button>
+                {member.kind !== 'cli' && onDirectChat && member.kind !== 'mcp' && (
+                  <div className="chat-member-row-foot">
+                    <button type="button" className="chat-link-btn" data-testid={`inspector-direct-${member.name}`} onClick={() => onDirectChat(member)}>单独聊</button>
+                  </div>
                 )}
               </li>
             ))}

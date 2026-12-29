@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useToast } from './toast';
-import { useSyncRun, useSyncStatus, type ChatHarness, type SyncRunResult } from '../lib/queries';
+import { useSyncRun, useSyncStatus, type ChatHarness, type SyncRunItemResult, type SyncRunResult } from '../lib/queries';
 import { HARNESS_ORDER, harnessLabelOf } from '../lib/multiharness';
 
 type SyncItemKey = 'mcp' | 'skills' | 'prompt';
@@ -8,7 +8,7 @@ type EnginePick = { enabled: boolean; items: Record<SyncItemKey, boolean> };
 
 const ITEM_LABELS: Record<SyncItemKey, string> = {
   mcp: 'MCP',
-  skills: 'Skills',
+  skills: '技能',
   prompt: '提示词',
 };
 
@@ -31,6 +31,14 @@ function statusWord(status: string): string {
   return STATUS_WORD[status] || status || '未知';
 }
 
+function itemDetailText(item: SyncRunItemResult): string {
+  const msg = String(item.message || '').trim();
+  if (!msg) return '';
+  if (item.status === 'failed' || item.status === 'error') return `：${msg}`;
+  if (item.status === 'synced' || item.status === 'removed' || item.status === 'applied' || item.status === 'ok') return '';
+  return `（${msg}）`;
+}
+
 function errText(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
 }
@@ -48,6 +56,11 @@ export function CrossEngineSyncCard() {
   const [picks, setPicks] = useState<Record<string, EnginePick>>({});
   const [backupId, setBackupId] = useState('');
   const [result, setResult] = useState<SyncRunResult | null>(null);
+  const resultRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (result && resultRef.current) resultRef.current.scrollIntoView({ block: 'nearest', behavior: 'auto' });
+  }, [result]);
 
   const engines = useMemo(() => {
     const byHarness = new Map((data?.engines ?? []).map((item) => [item.harness, item]));
@@ -140,7 +153,7 @@ export function CrossEngineSyncCard() {
     <div className="agent-panel sync-card" data-testid="cross-engine-sync-card">
       <div className="agent-panel-head">
         <span className="tag">跨引擎能力同步</span>
-        <span className="tiny muted">把 MCP / Skills / 提示词对齐到本机五家 CLI 的全局配置（CC Switch 同款：写入前自动备份、只合并自己的台账项、可移除、可恢复）</span>
+        <span className="tiny muted">把 MCP、技能和提示词同步到本机各 CLI 的全局配置。写入前自动备份，可随时恢复。</span>
       </div>
       {statusQuery.isLoading && <div className="tiny muted" style={{ padding: '12px 14px' }}>正在读取各引擎配置位置…</div>}
       {statusQuery.isError && (
@@ -182,7 +195,7 @@ export function CrossEngineSyncCard() {
                       </td>
                       <td className="sync-engine-name" data-testid={`sync-engine-name-${engine.harness}`}>{engine.label || harnessLabelOf(engine.harness)}</td>
                       <td className="tiny muted" data-testid={`sync-engine-status-${engine.harness}`}>
-                        {engine.installed ? (engine.usable ? (engine.note || '已就绪') : `启动未就绪：${engine.note || '请检查本机安装'}`) : `未安装：${engine.note || '未检测到'}`}
+                        {engine.installed ? (engine.note || (engine.usable ? '已就绪' : '当前不可用')) : `未安装：${engine.note || '未检测到'}`}
                       </td>
                       <td className="sync-engine-paths">
                         {ITEM_ORDER.map((key) => {
@@ -245,39 +258,42 @@ export function CrossEngineSyncCard() {
               {syncRun.isPending && syncRun.variables?.action === 'restore' ? '恢复中…' : '恢复上次同步前备份'}
             </button>
           </div>
-          <div className="tiny muted sync-ledger-note">台账：{data.ledger_file} · 默认引擎：{harnessLabelOf(data.default_harness, data.default_harness)} · 个人 MCP 配置 {data.mcp_count ?? 0} 条（密钥已脱敏）</div>
           {result && (
-            <div className="sync-result" data-testid="sync-result-panel">
+            <div ref={resultRef} className="sync-result" data-testid="sync-result-panel">
               <div className="sync-result-head">
                 <strong>{result.action === 'restore' ? '恢复结果' : result.action === 'remove' ? '移除结果' : '同步结果'}</strong>
-                {result.backup_id && <span className="tiny muted">本次备份：{result.backup_id}</span>}
-                {result.restored_count !== undefined && <span className="tiny muted">已恢复 {result.restored_count} 个文件</span>}
+                {result.restored_count !== undefined && <span className="tiny muted">已恢复 {result.restored_count} 项</span>}
               </div>
               {result.results?.length > 0 && (
                 <ul className="sync-result-list">
                   {result.results.map((engine) => (
-                    <li key={engine.harness} data-testid={`sync-result-engine-${engine.harness}`}>
-                      <div className="sync-result-engine">{engine.label || harnessLabelOf(engine.harness)}</div>
-                      <ul className="sync-result-items">
-                        {engine.items.map((item, index) => (
-                          <li key={`${item.kind}-${index}`} data-testid={`sync-result-item-${engine.harness}-${item.kind}`}>
-                            <span>{ITEM_LABELS[item.kind as SyncItemKey] || item.kind}：{statusWord(item.status)}</span>
-                            <span className="tiny muted">{item.message}</span>
-                            {item.skipped && item.skipped.length > 0 && (
-                              <span className="tiny muted">跳过项：{item.skipped.map((s) => `${s.key}（${s.message}）`).join('；')}</span>
-                            )}
-                          </li>
-                        ))}
-                      </ul>
+                    <li key={engine.harness} className="sync-result-line" data-testid={`sync-result-engine-${engine.harness}`}>
+                      <span className="sync-result-engine">{engine.label || harnessLabelOf(engine.harness)}</span>
+                      {engine.items.map((item, index) => {
+                        const isFail = item.status === 'failed' || item.status === 'error';
+                        return (
+                          <Fragment key={`${item.kind}-${index}`}>
+                            {index > 0 && <span className="sync-result-sep" aria-hidden="true">·</span>}
+                            <span
+                              className={`sync-result-item${isFail ? ' is-fail' : ''}`}
+                              data-testid={`sync-result-item-${engine.harness}-${item.kind}`}
+                            >
+                              {ITEM_LABELS[item.kind as SyncItemKey] || item.kind}：{statusWord(item.status)}
+                              <span className={isFail ? 'sync-result-reason is-fail' : 'sync-result-reason'}>{itemDetailText(item)}</span>
+                            </span>
+                          </Fragment>
+                        );
+                      })}
                     </li>
                   ))}
                 </ul>
               )}
-              {result.restored && result.restored.length > 0 && (
-                <div className="tiny muted">已恢复文件：{result.restored.join('，')}</div>
-              )}
             </div>
           )}
+          <details className="sync-ledger-details">
+            <summary className="tiny muted">同步选项详情</summary>
+            <div className="tiny muted">默认引擎：{harnessLabelOf(data.default_harness, data.default_harness)} · 个人 MCP 配置 {data.mcp_count ?? 0} 条（密钥已脱敏）</div>
+          </details>
         </>
       )}
     </div>

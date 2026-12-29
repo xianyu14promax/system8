@@ -47,7 +47,9 @@ const hermesDir = join('AppData', 'Local', 'hermes');
 const origHermes = `model: my-hermes-model\napi_key: keep-me-secret\nmcp_servers:\n  user:\n    command: u\n    args: ["--u"]\n`;
 write(path.join(hermesDir, 'config.yaml'), origHermes);
 write(path.join(hermesDir, 'SOUL.md'), '人格文件绝对不动\n');
-fs.mkdirSync(path.join(hermesDir, 'skills'), { recursive: true });
+fs.mkdirSync(path.join(hermesDir, 'skills', 'solo-to-team', 'ops'), { recursive: true });
+write(path.join(hermesDir, 'skills', 'solo-to-team', 'ops', 'SKILL.md'), '用户自己的运维技能\n');
+write(path.join(hermesDir, 'skills', '.curator_backups', 'state.txt'), 'curator-state\n');
 
 const origPromptClaude = '用户原文 Claude\n第二行保留。\n';
 write(join('.claude', 'CLAUDE.md'), origPromptClaude);
@@ -60,12 +62,31 @@ write(join('.config', 'opencode', 'AGENTS.md'), origPromptOc);
 write(join('.claude', 'skills', 'skill-user', 'SKILL.md'), '用户自己的技能\n');
 
 const {
-  resolveGlobalPaths, syncRun, syncStatus, listSyncBackups, buildGlobalPrompt,
+  resolveGlobalPaths, syncRun, syncStatus, listSyncBackups, buildGlobalPrompt, applyHermesYamlMerge,
   maskMcpRow, normalizeMcpInput, mcpRowForRuntime, prepareCodexHomeDir, PROMPT_BEGIN, PROMPT_END,
 } = await import('../src/shared-sync-resolver.mjs');
 
 const paths = resolveGlobalPaths();
 check('伪造 HOME 下路径解析到临时目录', paths.home === path.resolve(home) && paths.targets.claude.mcp.path === join('.claude.json'));
+const savedHermesHome = process.env.HERMES_HOME;
+const savedLocalAppData = process.env.LOCALAPPDATA;
+process.env.HERMES_HOME = path.join(root, 'host-hermes-should-not-be-read');
+process.env.LOCALAPPDATA = path.join(root, 'host-appdata-should-not-be-read');
+try {
+  const isolatedPaths = resolveGlobalPaths();
+  const hermesTarget = path.resolve(isolatedPaths.targets.hermes.mcp.path);
+  check('隔离模式忽略宿主 HERMES_HOME 与 LOCALAPPDATA', hermesTarget.startsWith(path.resolve(home) + path.sep) && !hermesTarget.includes('host-hermes') && !hermesTarget.includes('host-appdata'), hermesTarget);
+} finally {
+  if (savedHermesHome === undefined) delete process.env.HERMES_HOME; else process.env.HERMES_HOME = savedHermesHome;
+  if (savedLocalAppData === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = savedLocalAppData;
+}
+const yamlSampleMcp = { name: 's8-demo', transport: 'stdio', command: 'node', args: ['server.js'], env: { TOKEN: 'abc' } };
+const mergedEmptyMap = applyHermesYamlMerge('model: deepseek-chat\napi_key: keep-me-secret\nmcp_servers: {}\n', { entries: [yamlSampleMcp], managedKeys: new Set() });
+check('Hermes YAML 合并支持 mcp_servers: {} 且保留原字段', mergedEmptyMap.written.includes('s8-demo') && mergedEmptyMap.text.includes('model: deepseek-chat') && mergedEmptyMap.text.includes('api_key: keep-me-secret') && mergedEmptyMap.text.includes('s8-demo:') && mergedEmptyMap.text.includes('server.js'));
+const mergedNoKey = applyHermesYamlMerge('model: deepseek-chat\n', { entries: [yamlSampleMcp], managedKeys: new Set() });
+check('Hermes YAML 合并支持原先没有 mcp_servers 键', mergedNoKey.written.includes('s8-demo') && mergedNoKey.text.includes('model: deepseek-chat') && mergedNoKey.text.includes('mcp_servers:') && mergedNoKey.text.includes('s8-demo:'));
+const mergedFlow = applyHermesYamlMerge('model: x\nmcp_servers: { user: { command: u } }\n', { entries: [yamlSampleMcp], managedKeys: new Set() });
+check('Hermes YAML 合并支持内联 flow map 写法', mergedFlow.written.includes('s8-demo') && mergedFlow.text.includes('s8-demo:') && mergedFlow.text.includes('server.js'));
 check('Hermes 配置路径优先 %LOCALAPPDATA%\\hermes（伪造下）', paths.targets.hermes.mcp.path === path.join(hermesDir, 'config.yaml'));
 check('Hermes 提示词写 AGENTS.md 不碰 SOUL.md', paths.targets.hermes.prompt.path === path.join(hermesDir, 'AGENTS.md'));
 check('OpenClaw 提示词标记不支持全局同步', paths.targets.openclaw.prompt.supported === false);
@@ -123,6 +144,8 @@ const b1 = listSyncBackups({ dataDir });
 check('备份目录生成 manifest 与原始文件副本', b1.length >= 1 && b1[0].files > 0 && fs.existsSync(path.join(dataDir, 'sync-backups', r1.batch_id, 'manifest.json')));
 const manifest1 = JSON.parse(read(path.join(dataDir, 'sync-backups', r1.batch_id, 'manifest.json')));
 check('备份清单记录原路径映射与 absent', Array.isArray(manifest1.entries) && manifest1.entries.some((e) => e.target_path.endsWith('config.toml') && e.absent === false) && manifest1.entries.some((e) => e.absent === true));
+check('Hermes 技能备份按具体技能子目录记录，不整棵备份 skills 根', manifest1.entries.some((e) => e.target_path.endsWith(path.join('skills', 'skill-a')) && e.absent === true)
+  && !manifest1.entries.some((e) => path.resolve(e.target_path) === path.resolve(path.join(hermesDir, 'skills'))), JSON.stringify(manifest1.entries.map((e) => e.target_path)));
 
 // second sync idempotent
 const r2 = syncRun({ action: 'sync', engines: ['claude', 'codex', 'opencode', 'hermes', 'openclaw'], items: { mcp: true, skills: true, prompt: true }, mcps: [mcps[0]], skills: [skills[0]], home, dataDir });
@@ -156,6 +179,7 @@ check('恢复备份成功并生成安全备份', r4.ok === true && Boolean(r4.sa
 check('恢复备份还原 Claude 原文件', read(join('.claude.json')) === origClaude);
 check('恢复备份还原 Codex 原文件', read(join('.codex', 'config.toml')) === origCodex);
 check('恢复备份还原 Hermes 原 config.yaml', read(path.join(hermesDir, 'config.yaml')) === origHermes);
+check('恢复备份不碰用户自有 Hermes 技能与 curator 状态目录', read(path.join(hermesDir, 'skills', 'solo-to-team', 'ops', 'SKILL.md')) === '用户自己的运维技能\n' && read(path.join(hermesDir, 'skills', '.curator_backups', 'state.txt')) === 'curator-state\n');
 check('恢复备份还原 Claude 提示词原文件', read(join('.claude', 'CLAUDE.md')) === origPromptClaude);
 
 // MCP helpers
@@ -219,7 +243,7 @@ try {
 delete process.env.CAPCLOUD_ENABLE_LOCAL_AGENT_RUNTIME;
 delete process.env.CAPCLOUD_AGENT_WORKDIR_ROOTS;
 delete process.env.CAPCLOUD_SYNC_HOME;
-setTimeout(() => { try { fs.rmSync(root, { recursive: true, force: true }); } catch { /* ignore */ } }, 1200);
+try { fs.rmSync(root, { recursive: true, force: true }); } catch { /* ignore */ }
 
 console.log(`[multiharness-sync] ${pass}/${pass + fail} passed`);
 process.exit(fail ? 1 : 0);

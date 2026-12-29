@@ -82,3 +82,28 @@ export function resolveCliModelControl(
 export function cliModelPatchBody(memberId: string, model: string): { memberId: string; model: string } {
   return { memberId, model: String(model ?? '').trim() };
 }
+
+export const CUSTOM_MODEL_OPTION_VALUE = '__custom__';
+
+export type ModelSelectOption = { value: string; label: string; kind: 'default' | 'preset' | 'current-custom' | 'custom-entry' };
+
+/** Single-select model options: default first, presets, current saved custom (if outside presets), custom entry last. */
+export function buildModelSelectOptions(mc: ResolvedModelControl, currentModel = ''): ModelSelectOption[] {
+  const out: ModelSelectOption[] = [{ value: '', label: '默认（跟随引擎配置）', kind: 'default' }];
+  const seen = new Set<string>();
+  for (const option of mc.options || []) {
+    const key = String(option?.key || '');
+    if (!key || key === CUSTOM_MODEL_OPTION_VALUE || seen.has(key)) continue;
+    seen.add(key);
+    out.push({ value: key, label: String(option.label || key), kind: 'preset' });
+  }
+  const cur = String(currentModel || '');
+  if (cur && !seen.has(cur)) out.push({ value: cur, label: cur, kind: 'current-custom' });
+  if (mc.supportsCustom) out.push({ value: CUSTOM_MODEL_OPTION_VALUE, label: '自定义模型…', kind: 'custom-entry' });
+  return out;
+}
+
+export function resolveModelSelectChange(value: string, initialCustomDraft = ''): { mode: 'save'; model: string; draft: '' } | { mode: 'edit'; draft: string } {
+  if (value === CUSTOM_MODEL_OPTION_VALUE) return { mode: 'edit', draft: initialCustomDraft };
+  return { mode: 'save', model: value, draft: '' };
+}

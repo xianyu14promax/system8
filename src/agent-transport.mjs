@@ -89,6 +89,14 @@ function resolveShim(scriptPath) {
       const js = path.resolve(dir, nodeMatch[1].replace(/\\/g, path.sep));
       if (fs.existsSync(js)) return { command: process.execPath, prefix: [js] };
     }
+    // Also resolve shims that directly invoke node with an absolute script path (avoids
+    // cmd.exe OEM codepage misreading non-ASCII node.exe paths in UTF-8 batch files).
+    const absNodeMatch = text.match(/^\s*@?(?:call\s+)?"[^"\r\n]*node(?:\.exe)?"\s+"([^"\r\n]+\.(?:mjs|cjs|js))"/im);
+    if (absNodeMatch) {
+      const rawJs = absNodeMatch[1].replace(/\//g, path.sep);
+      const js = path.isAbsolute(rawJs) ? path.normalize(rawJs) : path.resolve(dir, rawJs);
+      if (fs.existsSync(js)) return { command: process.execPath, prefix: [js] };
+    }
     const exeMatch = text.match(/%dp0%\\?([^"\r\n]+?\.exe)(?=["\s])/i);
     if (exeMatch) {
       const exe = path.resolve(dir, exeMatch[1].replace(/\\/g, path.sep));

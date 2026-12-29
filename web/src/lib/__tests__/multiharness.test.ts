@@ -7,11 +7,13 @@ import syncCardSrc from '../../components/CrossEngineSyncCard.tsx?raw';
 import {
   HARNESS_LABELS,
   HARNESS_ORDER,
+  buildModelSelectOptions,
   cliModelPatchBody,
   engineHintOf,
   harnessLabelOf,
   permissionNoteOf,
   resolveCliModelControl,
+  resolveModelSelectChange,
   validateHarnessModel,
 } from '../multiharness';
 
@@ -78,6 +80,23 @@ describe('多引擎与审批同步 · 前端纯规则', () => {
     expect(empty.supportsCustom).toBe(true);
     expect(cliModelPatchBody('m1', '  foo/bar:1  ')).toEqual({ memberId: 'm1', model: 'foo/bar:1' });
   });
+
+  it('单一模型下拉：默认项 + 预设去重 + 当前自定义回显 + 自定义入口，切换不串草稿', () => {
+    const mc = {
+      options: [
+        { key: 'gpt-5.4-codex', label: 'GPT-5.4 Codex' },
+        { key: 'gpt-5.4-codex', label: '重复项' },
+      ],
+      defaultModel: 'gpt-5.4-codex',
+      supportsCustom: true,
+      current: '',
+    };
+    const options = buildModelSelectOptions(mc, 'my-provider/custom:1');
+    expect(options.map((item) => item.kind)).toEqual(['default', 'preset', 'current-custom', 'custom-entry']);
+    expect(options.map((item) => item.value)).toEqual(['', 'gpt-5.4-codex', 'my-provider/custom:1', '__custom__']);
+    expect(resolveModelSelectChange('__custom__', 'my-provider/custom:1')).toEqual({ mode: 'edit', draft: 'my-provider/custom:1' });
+    expect(resolveModelSelectChange('', 'old-draft')).toEqual({ mode: 'save', model: '', draft: '' });
+  });
 });
 
 describe('多引擎与审批同步 · 页面接线守护', () => {
@@ -91,10 +110,17 @@ describe('多引擎与审批同步 · 页面接线守护', () => {
     expect(src).toContain('permissionNoteOf(member.harness, member.permission)');
     expect(src).toContain('harnessLabelOf(member.harness, member.harness_label)');
     expect(src).toContain('modelQueueRef');
-    expect(src).toContain('默认（跟随引擎配置）');
+    expect(src).toContain('MemberModelControl');
+    expect(src).toContain('buildModelSelectOptions');
+    expect(src).toContain('resolveModelSelectChange');
+    expect(src).toContain('chat-model-edit-row');
+    expect(src).toContain('chat-model-single');
+    expect(src).not.toContain('customModelDraft');
+    expect(src).not.toContain('customModelOf');
     expect(src).not.toContain('chat-insp-select--disabled');
     expect(src).not.toContain("harness !== 'claude'");
     expect(src).not.toContain('跟随本机配置');
+    expect(src).not.toContain('先修复本机安装');
     expect(src).toContain('启动未就绪');
   });
 

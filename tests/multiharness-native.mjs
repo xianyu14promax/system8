@@ -74,7 +74,8 @@ try {
   check('Hermes 解析 session_id', h1.native_session_id === 'hermes-sess-1' || h1.session_id === 'hermes-sess-1', `${h1.native_session_id}/${h1.session_id}`);
   const hCall1 = readCalls().filter((c) => c.harness === 'hermes').pop();
   check('Hermes 假 CLI 收到 stdin EOF 后才结束', Boolean(hCall1?.stdinEnded) && String(hCall1?.input).includes('打个招呼'));
-  check('Hermes 只读不含 --yolo', Array.isArray(hCall1?.args) && !hCall1.args.includes('--yolo'));
+  check('Hermes 只读带真实只读工具集 -t s8-readonly 且不含 --yolo', Array.isArray(hCall1?.args) && hCall1.args.includes('-t') && hCall1.args.includes('s8-readonly') && !hCall1.args.includes('--yolo'), (hCall1?.args || []).join(' '));
+  check('Hermes 参数带 --in <workdir> 与官方流式参数', Array.isArray(hCall1?.args) && hCall1.args.includes('--in') && hCall1.args[hCall1.args.indexOf('--in') + 1] === workdir && hCall1.args.includes('--format') && hCall1.args.includes('stream-json') && hCall1.args.includes('--query-file') && hCall1.args.includes('-'), (hCall1?.args || []).join(' '));
   check('Hermes 不泄漏 CAPCLOUD_CLAUDE_MODEL', !JSON.stringify(h1).includes('deepseek-chat') && !(hCall1?.args || []).includes('deepseek-chat'));
 
   // Hermes craft + workspace + model + resume
@@ -85,6 +86,8 @@ try {
 
   // Hermes error friendly
   const h3 = await runAgentTurn({ harness: 'hermes', workdir, permission: 'read-only', prompt: 'HERMES_FAIL', chatMode: 'ask' });
+  const hCall3 = readCalls().filter((c) => c.harness === 'hermes').pop();
+  check('Hermes ask 只读规则不带 --yolo 且仍带只读工具集', Array.isArray(hCall3?.args) && !hCall3.args.includes('--yolo') && hCall3.args.includes('s8-readonly'));
   check('Hermes 非零退出返回人话错误且不裸吐 traceback', h3.ok === false && !h3.error.includes('Traceback') && !h3.error.includes('ModuleNotFoundError') && h3.error.includes('Hermes'), h3.error);
 
   // OpenClaw hangs after printing JSON

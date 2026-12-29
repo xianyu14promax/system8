@@ -30,13 +30,14 @@ export function resolveGlobalPaths({ home } = {}) {
   const baseHome = path.resolve(home || syncHome());
   const fake = Boolean(String(process.env.CAPCLOUD_SYNC_HOME || '').trim()) || Boolean(home);
   const appDataLocal = fake ? path.join(baseHome, 'AppData', 'Local') : (process.env.LOCALAPPDATA || path.join(baseHome, 'AppData', 'Local'));
-  const hermesEnv = String(process.env.HERMES_HOME || '').trim();
+  const hermesEnv = fake ? '' : String(process.env.HERMES_HOME || '').trim();
+  const defaultHermesConfig = path.join(appDataLocal, 'hermes', 'config.yaml');
   const hermesCandidates = [
     hermesEnv ? path.join(path.resolve(hermesEnv), 'config.yaml') : '',
-    path.join(appDataLocal, 'hermes', 'config.yaml'),
+    defaultHermesConfig,
     path.join(baseHome, '.hermes', 'config.yaml'),
   ].filter(Boolean);
-  let hermesConfig = hermesCandidates.find((file) => fs.existsSync(file)) || hermesCandidates[1] || hermesCandidates[2];
+  const hermesConfig = hermesCandidates.find((file) => fs.existsSync(file)) || defaultHermesConfig;
   const hermesRoot = path.dirname(hermesConfig);
   let hermesSkills = path.join(hermesRoot, 'skills');
   if (!fs.existsSync(hermesSkills) && fs.existsSync(path.join(baseHome, '.hermes', 'skills'))) {
@@ -74,7 +75,7 @@ export function resolveGlobalPaths({ home } = {}) {
       prompt: { path: '', supported: false, note: '不支持全局提示词同步，会话内自动生效' },
     },
   };
-  return { home: baseHome, dataDir: path.join(baseHome, '.s8-sync'), targets };
+  return { home: baseHome, dataDir: path.join(baseHome, '.s8-sync'), fake, targets };
 }
 
 /* ---------- prompt rules shared by runtime + global sync ---------- */
@@ -153,6 +154,36 @@ function isInside(parent, child) {
   const p = path.resolve(parent);
   const c = path.resolve(child);
   return c === p || c.startsWith(p + path.sep);
+}
+
+function normPathKey(target) {
+  const resolved = path.resolve(String(target || ''));
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+function isSafeSkillName(name) {
+  const text = String(name || '');
+  return Boolean(text) && text !== '.' && text !== '..' && !/[\\/\0]/.test(text);
+}
+
+function assertSyncWriteGate(paths, baseData) {
+  if (!paths.fake) return;
+  const resolvedData = path.resolve(baseData);
+  const inHomeOrTemp = isInside(paths.home, resolvedData) || isInside(os.tmpdir(), resolvedData);
+  if (!inHomeOrTemp || normPathKey(resolvedData) === normPathKey(paths.home)
+    || normPathKey(resolvedData) === normPathKey(DATA_DIR) || isInside(DATA_DIR, resolvedData)) {
+    throw new Error('隔离模式下同步数据目录越界，已拒绝执行');
+  }
+  for (const harness of SYNC_HARNESSES) {
+    for (const kind of SYNC_KINDS) {
+      const target = paths.targets[harness]?.[kind]?.path;
+      if (!target) continue;
+      const resolvedTarget = path.resolve(target);
+      if (!isInside(paths.home, resolvedTarget) || normPathKey(resolvedTarget) === normPathKey(paths.home)) {
+        throw new Error(`隔离模式下同步目标路径越界，已拒绝执行：${target}`);
+      }
+    }
+  }
 }
 
 function ledgerFile(dataDir) {
@@ -402,20 +433,135 @@ function removeToml({ file, keys }) {
   return removed;
 }
 
+function stripYamlComment(value) {
+  const text = String(value || '');
+  let quote = '';
+  let depth = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote === '"') {
+      if (ch === '\\') { i += 1; continue; }
+      if (ch === '"') quote = '';
+      continue;
+    }
+    if (quote === "'") {
+      if (ch === "'" && text[i + 1] === "'") { i += 1; continue; }
+      if (ch === "'") quote = '';
+      continue;
+    }
+    if (ch === '"' || ch === "'") { quote = ch; continue; }
+    if (ch === '{' || ch === '[') depth += 1;
+    else if (ch === '}' || ch === ']') depth = Math.max(0, depth - 1);
+    else if (ch === '#' && (i === 0 || /\s/.test(text[i - 1]))) return text.slice(0, i);
+  }
+  return text;
+}
+
+function flowBraceBalance(text) {
+  let quote = '';
+  let depth = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote === '"') {
+      if (ch === '\\') { i += 1; continue; }
+      if (ch === '"') quote = '';
+      continue;
+    }
+    if (quote === "'") {
+      if (ch === "'" && text[i + 1] === "'") { i += 1; continue; }
+      if (ch === "'") quote = '';
+      continue;
+    }
+    if (ch === '"' || ch === "'") { quote = ch; continue; }
+    if (ch === '{' || ch === '[') depth += 1;
+    else if (ch === '}' || ch === ']') depth -= 1;
+  }
+  return depth;
+}
+
+function splitFlowTopLevel(inner) {
+  const parts = [];
+  let quote = '';
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < inner.length; i += 1) {
+    const ch = inner[i];
+    if (quote === '"') {
+      if (ch === '\\') { i += 1; continue; }
+      if (ch === '"') quote = '';
+      continue;
+    }
+    if (quote === "'") {
+      if (ch === "'" && textChar(inner, i + 1) === "'") { i += 1; continue; }
+      if (ch === "'") quote = '';
+      continue;
+    }
+    if (ch === '"' || ch === "'") { quote = ch; continue; }
+    if (ch === '{' || ch === '[') depth += 1;
+    else if (ch === '}' || ch === ']') depth -= 1;
+    else if (ch === ',' && depth === 0) { parts.push(inner.slice(start, i)); start = i + 1; }
+  }
+  parts.push(inner.slice(start));
+  return parts.map((p) => p.trim()).filter(Boolean);
+}
+
+function textChar(text, idx) { return idx >= 0 && idx < text.length ? text[idx] : ''; }
+
+function splitFlowPair(item) {
+  let quote = '';
+  let depth = 0;
+  for (let i = 0; i < item.length; i += 1) {
+    const ch = item[i];
+    if (quote === '"') {
+      if (ch === '\\') { i += 1; continue; }
+      if (ch === '"') quote = '';
+      continue;
+    }
+    if (quote === "'") {
+      if (ch === "'" && textChar(item, i + 1) === "'") { i += 1; continue; }
+      if (ch === "'") quote = '';
+      continue;
+    }
+    if (ch === '"' || ch === "'") { quote = ch; continue; }
+    if (ch === '{' || ch === '[') depth += 1;
+    else if (ch === '}' || ch === ']') depth -= 1;
+    else if (ch === ':' && depth === 0) return [item.slice(0, i).trim(), item.slice(i + 1).trim()];
+  }
+  return [item.trim(), '{}'];
+}
+
+function parseFlowMapLines(flowLines) {
+  const joined = flowLines.join(' ');
+  const clean = stripYamlComment(joined).trim();
+  const open = clean.indexOf('{');
+  const close = clean.lastIndexOf('}');
+  if (open < 0 || close < open) return [];
+  const inner = clean.slice(open + 1, close).trim();
+  if (!inner) return [];
+  const out = [];
+  for (const part of splitFlowTopLevel(inner)) {
+    const [rawKey, rawVal] = splitFlowPair(part);
+    const unquoted = rawKey.replace(/^["']|["']$/g, '');
+    if (!unquoted) continue;
+    out.push(`${unquoted}: ${rawVal || '{}'}`);
+  }
+  return out;
+}
+
 function yamlSplitEntries(blockLines, headerIndent = 0) {
   const preamble = [];
   const entries = [];
   let entryIndent = -1;
   let current = null;
   for (const line of blockLines) {
-    const m = line.match(/^(\s+)(["']?)([A-Za-z0-9_.-]+)\2\s*:/);
-    if (m && (entryIndent === -1 || m[1].length === entryIndent)) {
-      if (entryIndent === -1) entryIndent = m[1].length;
-      if (m[1].length === entryIndent) {
-        current = { key: m[3], lines: [line] };
-        entries.push(current);
-        continue;
-      }
+    const m = line.match(/^( +)(?:"([^"]+)"|'([^']+)'|([^\s:#][^:]*?))\s*:(?:\s|$)/);
+    const key = m ? (m[2] ?? m[3] ?? m[4] ?? '').trim() : '';
+    const indent = m ? m[1].length : 0;
+    if (m && key && indent > headerIndent && (entryIndent === -1 || indent === entryIndent)) {
+      if (entryIndent === -1) entryIndent = indent;
+      current = { key, lines: [line] };
+      entries.push(current);
+      continue;
     }
     if (current) current.lines.push(line);
     else preamble.push(line);
@@ -424,76 +570,133 @@ function yamlSplitEntries(blockLines, headerIndent = 0) {
 }
 
 function findYamlBlock(lines) {
-  const start = lines.findIndex((line) => /^mcp_servers\s*:/.test(line));
+  const start = lines.findIndex((line) => /^\s*(?:["']?mcp_servers["']?)\s*:/.test(line));
   if (start < 0) return null;
-  if (!/^mcp_servers\s*:\s*(?:#.*)?$/.test(lines[start])) return { invalid: true, start };
+  const headerMatch = lines[start].match(/^(\s*)(["']?)mcp_servers\2\s*:\s*(.*)$/);
+  const headerIndent = headerMatch ? headerMatch[1].length : 0;
+  let restRaw = headerMatch ? headerMatch[3] || '' : '';
+  let lastFlowLine = start;
+  if (restRaw.trim().startsWith('{')) {
+    while (flowBraceBalance(restRaw) > 0 && lastFlowLine + 1 < lines.length) {
+      lastFlowLine += 1;
+      restRaw += ` ${lines[lastFlowLine]}`;
+    }
+    const flowLines = parseFlowMapLines([restRaw]);
+    const entryIndent = headerIndent + 2;
+    const flowBody = flowLines.map((l) => `${' '.repeat(entryIndent)}${l}`);
+    return { start, end: lastFlowLine, headerIndent, headerComment: '', body: flowBody, ...yamlSplitEntries(flowBody, headerIndent) };
+  }
+  const restClean = stripYamlComment(restRaw).trim();
+  const headerCommentMatch = restRaw.match(/#.*$/);
+  const headerComment = headerCommentMatch ? headerCommentMatch[0] : '';
+  if (restClean && restClean !== '{}' && restClean !== 'null' && restClean !== '~') {
+    throw new Error('config.yaml 的 mcp_servers 不是可识别的映射结构，未写入');
+  }
   let end = start + 1;
+  let lastContent = start;
   while (end < lines.length) {
     const line = lines[end];
-    if (line.trim() && !/^\s/.test(line) && !line.startsWith('#')) break;
+    if (!line.trim() || /^\s*#/.test(line)) { end += 1; continue; }
+    const indent = (line.match(/^ */)?.[0] || '').length;
+    if (indent <= headerIndent) break;
+    lastContent = end;
     end += 1;
   }
-  return { start, end: end - 1, block: lines.slice(start + 1, end) };
+  const body = restClean === '{}' ? [] : lines.slice(start + 1, lastContent + 1);
+  return { start, end: Math.max(start, lastContent), headerIndent, headerComment, body, ...yamlSplitEntries(body, headerIndent) };
+}
+
+/** Pure, line-preserving Hermes mcp_servers merge/remove. UTF-8 without BOM on write. */
+export function applyHermesYamlMerge(originalText, { entries = [], managedKeys = new Set(), removeKeys = null, emptyOnly = false } = {}) {
+  const source = String(originalText || '').replace(/^\uFEFF/, '');
+  const eol = source.includes('\r\n') ? '\r\n' : '\n';
+  const lines = source ? source.split(/\r?\n/) : [];
+  const hadTrailingEol = Boolean(source) && /\r?\n$/.test(source);
+  if (lines.length && lines[lines.length - 1] === '') lines.pop();
+  const found = findYamlBlock(lines);
+  const headerIndent = found ? found.headerIndent : 0;
+  const headerPad = ' '.repeat(headerIndent);
+  const split = found ? yamlSplitEntries(found.body, headerIndent) : { preamble: [], entries: [], entryIndent: headerIndent + 2 };
+  const entryIndent = split.entryIndent > headerIndent ? split.entryIndent : headerIndent + 2;
+  const skipped = [];
+  const written = [];
+  const removed = [];
+  let blockLines = [];
+
+  if (removeKeys) {
+    const removeSet = removeKeys instanceof Set ? removeKeys : new Set(removeKeys.map(String));
+    for (const item of split.entries) {
+      if (removeSet.has(item.key)) removed.push(item.key);
+      else blockLines.push(...item.lines);
+    }
+    if (found && removed.length) {
+      const header = blockLines.length ? `${headerPad}mcp_servers:${found.headerComment ? ` ${found.headerComment}` : ''}` : `${headerPad}mcp_servers: {}`;
+      const replacement = blockLines.length ? [header, ...split.preamble, ...blockLines] : [header, ...split.preamble];
+      const out = [...lines.slice(0, found.start), ...replacement, ...lines.slice(found.end + 1)];
+      while (out.length > 1 && out[out.length - 1] === '' && out[out.length - 2] === '') out.pop();
+      const text = out.join(eol) + (out.length && (hadTrailingEol || source) ? eol : '');
+      return { text, written, skipped, removed };
+    }
+    return { text: source, written, skipped, removed };
+  }
+
+  const kept = [];
+  for (const item of split.entries) {
+    if (!emptyOnly && managedKeys.has(item.key)) continue;
+    kept.push(item);
+  }
+  const seenNew = new Set();
+  if (!emptyOnly) {
+    for (const mcp of entries) {
+      const key = safeSlug(mcp.name);
+      if (seenNew.has(key)) continue;
+      seenNew.add(key);
+      if (split.entries.some((item) => item.key === key) && !managedKeys.has(key)) {
+        skipped.push({ key, message: '已存在同名 MCP，未覆盖' });
+        continue;
+      }
+      written.push({ key, mcp });
+    }
+  }
+
+  if (kept.length || written.length) {
+    blockLines.push(`${headerPad}mcp_servers:${found?.headerComment ? ` ${found.headerComment}` : ''}`);
+    blockLines.push(...split.preamble);
+    for (const item of kept) blockLines.push(...item.lines);
+    for (const item of written) blockLines.push(...yamlMcpBlock(item.mcp, entryIndent));
+  } else {
+    blockLines.push(`${headerPad}mcp_servers: {}${found?.headerComment ? ` ${found.headerComment}` : ''}`);
+    blockLines.push(...split.preamble);
+  }
+
+  let out;
+  if (found) {
+    out = [...lines.slice(0, found.start), ...blockLines, ...lines.slice(found.end + 1)];
+  } else {
+    out = [...lines];
+    while (out.length && out[out.length - 1] === '') out.pop();
+    if (out.length) out.push('');
+    out.push(...blockLines);
+  }
+  while (out.length > 1 && out[out.length - 1] === '' && out[out.length - 2] === '') out.pop();
+  const text = out.length ? out.join(eol) + eol : '';
+  return { text, written: written.map((item) => item.key), skipped, removed };
 }
 
 function mergeYaml({ file, entries, managedKeys }) {
   const exists = fs.existsSync(file);
   const original = exists ? fs.readFileSync(file, 'utf8') : '';
-  const eol = original.includes('\r\n') ? '\r\n' : '\n';
-  const lines = original ? original.split(/\r?\n/) : [];
-  if (lines.length && lines[lines.length - 1] === '') lines.pop();
-  const found = findYamlBlock(lines);
-  if (found?.invalid) throw new Error('config.yaml 的 mcp_servers 不是标准块结构，未写入');
-  const blockLines = found ? found.block : [];
-  const split = yamlSplitEntries(blockLines);
-  const skipped = [];
-  const written = [];
-  const kept = [];
-  for (const entry of split.entries) {
-    if (!managedKeys.has(entry.key)) kept.push(entry);
-  }
-  for (const mcp of entries) {
-    const key = safeSlug(mcp.name);
-    if (split.entries.some((item) => item.key === key) && !managedKeys.has(key)) {
-      skipped.push({ key, message: '已存在同名 MCP，未覆盖' });
-      continue;
-    }
-    written.push({ key, mcp });
-  }
-  const newBlock = [`mcp_servers:`, ...split.preamble];
-  for (const entry of kept) newBlock.push(...entry.lines);
-  for (const item of written) newBlock.push(...yamlMcpBlock(item.mcp, 2));
-  const out = found ? [...lines.slice(0, found.start), ...newBlock, ...lines.slice(found.end + 1)] : [...lines];
-  if (!found && newBlock.length) {
-    if (out.length && out[out.length - 1] !== '') out.push('');
-    out.push(...newBlock);
-  }
-  const text = out.join(eol) + (out.length ? eol : '');
-  if (text !== original) atomicWriteUtf8(file, text);
-  return { written: written.map((item) => item.key), skipped };
+  const result = applyHermesYamlMerge(original, { entries, managedKeys });
+  if (!exists || result.text !== original) atomicWriteUtf8(file, result.text);
+  return { written: result.written, skipped: result.skipped };
 }
 
 function removeYaml({ file, keys }) {
   if (!fs.existsSync(file)) return [];
   const raw = fs.readFileSync(file, 'utf8');
-  const eol = raw.includes('\r\n') ? '\r\n' : '\n';
-  const lines = raw.split(/\r?\n/);
-  if (lines.length && lines[lines.length - 1] === '') lines.pop();
-  const found = findYamlBlock(lines);
-  if (!found || found.invalid) return [];
-  const split = yamlSplitEntries(found.block);
-  const kept = [];
-  const removed = [];
-  for (const entry of split.entries) {
-    if (keys.includes(entry.key)) removed.push(entry.key);
-    else kept.push(entry);
-  }
-  if (!removed.length) return [];
-  const replacement = kept.length ? [`mcp_servers:`, ...split.preamble, ...kept.flatMap((e) => e.lines)] : [];
-  const out = [...lines.slice(0, found.start), ...replacement, ...lines.slice(found.end + 1)];
-  while (out.length && out[out.length - 1] === '') out.pop();
-  atomicWriteUtf8(file, out.join(eol) + (out.length ? eol : ''));
-  return removed;
+  const result = applyHermesYamlMerge(raw, { removeKeys: keys });
+  if (result.removed.length && result.text !== raw) atomicWriteUtf8(file, result.text);
+  return result.removed;
 }
 
 function writeSkillDirs({ skillsDir, skills, managed, backup }) {
@@ -509,7 +712,7 @@ function writeSkillDirs({ skillsDir, skills, managed, backup }) {
       cleaned.push({ key: name, status: 'skipped', message: '同名技能已存在，未覆盖' });
       continue;
     }
-    if (exists) backup(target, true);
+    backup(target, true);
     fs.mkdirSync(target, { recursive: true });
     atomicWriteUtf8(path.join(target, 'SKILL.md'), skill.content || '');
     cleaned.push({ key: name, status: 'synced', message: '已写入 SKILL.md' });
@@ -658,7 +861,8 @@ export function syncStatus({ runtime, home, dataDir, person } = {}) {
 
 export function syncRun({ action = 'sync', engines, items = {}, engineItems = {}, mcps = [], skills = [], home, dataDir, backupId = '', person } = {}) {
   const paths = resolveGlobalPaths({ home });
-  const baseData = dataDir || DATA_DIR;
+  const baseData = dataDir || (paths.fake ? paths.dataDir : DATA_DIR);
+  assertSyncWriteGate(paths, baseData);
   const selected = (Array.isArray(engines) && engines.length ? engines : SYNC_HARNESSES).filter((h) => SYNC_HARNESSES.includes(h));
   const wantFor = (harness, kind) => {
     const perEngine = engineItems && typeof engineItems === 'object' ? engineItems[harness] : null;
@@ -667,30 +871,86 @@ export function syncRun({ action = 'sync', engines, items = {}, engineItems = {}
     return true;
   };
   if (action === 'restore') {
-    const backups = listSyncBackups({ dataDir: baseData });
-    const targetId = String(backupId || backups[0]?.id || '');
+    const targetId = String(backupId || listSyncBackups({ dataDir: baseData })[0]?.id || '');
     if (!targetId) return { ok: false, error: '还没有可恢复的同步备份', results: [] };
-    const manifestFile = path.join(baseData, 'sync-backups', targetId, 'manifest.json');
-    if (!fs.existsSync(manifestFile)) return { ok: false, error: '找不到指定的备份批次', results: [] };
+    if (targetId === '.' || targetId === '..' || /[\\/]/.test(targetId)) throw new Error('非法的备份批次编号，已拒绝恢复');
+    const backupRoot = path.resolve(baseData, 'sync-backups');
+    const manifestFile = path.resolve(backupRoot, targetId, 'manifest.json');
+    if (!isInside(backupRoot, manifestFile) || !fs.existsSync(manifestFile)) return { ok: false, error: '找不到指定的备份批次', results: [] };
     const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+    const ledger = readLedger(baseData);
+    const skillsRootMap = new Map();
+    for (const h of SYNC_HARNESSES) {
+      const sp = paths.targets[h]?.skills?.path;
+      if (sp) skillsRootMap.set(normPathKey(sp), h);
+    }
+    const planned = [];
+    const makePlanItem = (target, kind, absent, backupPathStr) => {
+      const resolvedTarget = path.resolve(target);
+      if (paths.fake && (!isInside(paths.home, resolvedTarget) || normPathKey(resolvedTarget) === normPathKey(paths.home))) {
+        throw new Error(`隔离模式下恢复目标路径越界，已拒绝执行：${target}`);
+      }
+      if (isInside(resolvedTarget, path.resolve(baseData))) {
+        throw new Error(`恢复目标不能覆盖同步备份数据目录，已拒绝执行：${target}`);
+      }
+      if (absent) return { target: resolvedTarget, absent: true, kind: kind || 'dir', backup_path: '' };
+      if (!backupPathStr) throw new Error('备份清单缺少备份源路径，已拒绝恢复');
+      const resolvedBackup = path.resolve(backupPathStr);
+      if (!isInside(backupRoot, resolvedBackup) || (paths.fake && !isInside(path.resolve(baseData), resolvedBackup))) {
+        throw new Error('备份源路径不在备份目录内，已拒绝恢复');
+      }
+      if (!fs.existsSync(resolvedBackup)) throw new Error('备份源文件不存在，已拒绝恢复');
+      return { target: resolvedTarget, absent: false, kind: kind || 'file', backup_path: resolvedBackup };
+    };
+    for (const entry of manifest.entries || []) {
+      if (!entry || typeof entry.target_path !== 'string' || !entry.target_path.trim()) {
+        throw new Error('备份清单包含无效目标路径，已拒绝恢复');
+      }
+      const targetResolved = path.resolve(entry.target_path);
+      const skillsHarness = skillsRootMap.get(normPathKey(targetResolved));
+      if (skillsHarness) {
+        // Legacy manifests may point at the skills root. Only expand to System8-managed
+        // child skill directories recorded in the ledger, never touch the root or siblings.
+        const rawKeys = ledger.entries[entryKey(skillsHarness, 'skills')]?.keys;
+        const names = [...new Set((Array.isArray(rawKeys) ? rawKeys : []).map(String))];
+        for (const name of names) {
+          if (!isSafeSkillName(name)) throw new Error(`备份恢复包含非法技能目录名：${name}`);
+          const childTarget = path.join(targetResolved, name);
+          const childBackup = !entry.absent && entry.backup_path ? path.join(entry.backup_path, name) : '';
+          if (!entry.absent && childBackup && fs.existsSync(childBackup)) {
+            planned.push(makePlanItem(childTarget, 'dir', false, childBackup));
+          } else {
+            planned.push(makePlanItem(childTarget, 'dir', true, ''));
+          }
+        }
+        continue;
+      }
+      planned.push(makePlanItem(targetResolved, entry.kind === 'dir' ? 'dir' : 'file', Boolean(entry.absent), entry.backup_path || ''));
+    }
+    // All prechecks passed above; only now may we write safety backups or touch targets.
     const safety = createBatch(baseData);
     const restored = [];
-    for (const entry of manifest.entries || []) {
-      backupPath(safety, entry.target_path, entry.kind === 'dir');
-      if (entry.absent) {
-        removePath(entry.target_path);
-      } else if (entry.backup_path && fs.existsSync(entry.backup_path)) {
-        removePath(entry.target_path);
-        if (entry.kind === 'dir') copyRecursive(entry.backup_path, entry.target_path);
-        else { fs.mkdirSync(path.dirname(entry.target_path), { recursive: true }); fs.copyFileSync(entry.backup_path, entry.target_path); }
+    for (const item of planned) {
+      backupPath(safety, item.target, item.kind === 'dir');
+      removePath(item.target);
+      if (!item.absent) {
+        if (item.kind === 'dir') copyRecursive(item.backup_path, item.target);
+        else { fs.mkdirSync(path.dirname(item.target), { recursive: true }); fs.copyFileSync(item.backup_path, item.target); }
       }
-      restored.push(entry.target_path);
+      restored.push(item.target);
     }
     saveManifest(safety);
     return { ok: true, action: 'restore', backup_id: targetId, safety_backup_id: safety.id, restored_count: restored.length, restored, results: [] };
   }
   if (action === 'remove') {
     const ledger = readLedger(baseData);
+    for (const harness of selected) {
+      if (!wantFor(harness, 'skills')) continue;
+      const keys = ledger.entries[entryKey(harness, 'skills')]?.keys;
+      for (const name of (Array.isArray(keys) ? keys : [])) {
+        if (!isSafeSkillName(name)) throw new Error(`同步记录包含非法技能目录名，已拒绝执行：${String(name)}`);
+      }
+    }
     const batch = createBatch(baseData);
     const results = [];
     for (const harness of selected) {
@@ -718,6 +978,7 @@ export function syncRun({ action = 'sync', engines, items = {}, engineItems = {}
             const dir = target.skills.path;
             const removed = [];
             for (const name of keys) {
+              if (!isSafeSkillName(name)) continue;
               const skillDir = path.join(dir, name);
               if (!isInside(dir, skillDir)) continue;
               if (fs.existsSync(skillDir)) { backupPath(batch, skillDir, true); removePath(skillDir); removed.push(name); }
@@ -796,7 +1057,6 @@ export function syncRun({ action = 'sync', engines, items = {}, engineItems = {}
         } else if (kind === 'skills') {
           const dir = target.skills.path;
           if (!skillList.length) { itemResults.push({ kind, status: 'skipped', message: '没有可同步的技能', target_path: dir }); continue; }
-          backupPath(batch, dir, true);
           const cleaned = writeSkillDirs({ skillsDir: dir, skills: skillList, managed, backup: (p, isDir) => backupPath(batch, p, isDir) });
           const syncedKeys = cleaned.filter((c) => c.status === 'synced').map((c) => c.key);
           const skipped = cleaned.filter((c) => c.status === 'skipped');

@@ -14,6 +14,7 @@ import {
   maskMcpRow,
   normalizeMcpInput,
   mcpRowForRuntime,
+  resolveGlobalPaths,
 } from './shared-sync-resolver.mjs';
 import { HARNESS_MODEL_RE } from './agent-transport.mjs';
 import { createWorkspace } from './workspaces.mjs';
@@ -2251,11 +2252,16 @@ function kickExecutor(conversationId) {
 
 /* ---------- 会话创建 / 更新 / 删除 ---------- */
 
+function syncDataDir() {
+  const paths = resolveGlobalPaths();
+  return paths.fake ? paths.dataDir : DATA_DIR;
+}
+
 function resolveDefaultHarness(runtime) {
   const envDefault = String(process.env.CAPCLOUD_DEFAULT_HARNESS || '').trim();
   if (HARNESS_META[envDefault]) return envDefault;
   try {
-    const ledger = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'sync-ledger.json'), 'utf8'));
+    const ledger = JSON.parse(fs.readFileSync(path.join(syncDataDir(), 'sync-ledger.json'), 'utf8'));
     const stored = String(ledger?.default_harness || '').trim();
     if (HARNESS_META[stored]) return stored;
   } catch { /* no ledger yet */ }
@@ -3543,7 +3549,7 @@ export function mountChatRoutes(api, { requireScope, csrf, wrap, gatewayUrl }) {
     return {
       mcps: syncMcpPayload(person),
       skills: collectSyncSkills(person),
-      dataDir: DATA_DIR,
+      dataDir: syncDataDir(),
     };
   }
 
@@ -3560,15 +3566,16 @@ export function mountChatRoutes(api, { requireScope, csrf, wrap, gatewayUrl }) {
   api.post('/sync/run', write, csrf, wrap(async (req, res) => {
     const body = req.body ?? {};
     const action = ['sync', 'remove', 'restore'].includes(body.action) ? body.action : 'sync';
+    const ledgerDir = syncDataDir();
+    const ledgerPath = path.join(ledgerDir, 'sync-ledger.json');
     if (body.default_harness !== undefined && action === 'sync') {
       const nextDefault = String(body.default_harness || '').trim();
       if (nextDefault && !HARNESS_META[nextDefault]) throw chatFail(400, 'AGENT_HARNESS_INVALID', '不支持的默认引擎');
       try {
-        const ledgerPath = path.join(DATA_DIR, 'sync-ledger.json');
         let ledger = {};
         try { ledger = JSON.parse(fs.readFileSync(ledgerPath, 'utf8')); } catch { ledger = {}; }
         if (nextDefault) ledger.default_harness = nextDefault; else delete ledger.default_harness;
-        fs.mkdirSync(DATA_DIR, { recursive: true });
+        fs.mkdirSync(ledgerDir, { recursive: true });
         const tmp = `${ledgerPath}.${process.pid}.tmp`;
         fs.writeFileSync(tmp, JSON.stringify(ledger, null, 2), 'utf8');
         fs.renameSync(tmp, ledgerPath);
@@ -3576,23 +3583,28 @@ export function mountChatRoutes(api, { requireScope, csrf, wrap, gatewayUrl }) {
         throw chatFail(500, 'SYNC_DEFAULT_FAILED', `保存默认引擎失败：${error?.message || error}`);
       }
     }
-    const result = runSharedSync({
-      action,
-      engines: body.engines,
-      items: body.items && typeof body.items === 'object' ? body.items : {},
-      engineItems: body.engine_items && typeof body.engine_items === 'object' ? body.engine_items : {},
-      backupId: String(body.backup_id || ''),
-      ...syncPayload(req.person),
-    });
+    let result;
+    try {
+      result = runSharedSync({
+        action,
+        engines: body.engines,
+        items: body.items && typeof body.items === 'object' ? body.items : {},
+        engineItems: body.engine_items && typeof body.engine_items === 'object' ? body.engine_items : {},
+        backupId: String(body.backup_id || ''),
+        ...syncPayload(req.person),
+      });
+    } catch (error) {
+      throw chatFail(400, 'SYNC_FAILED', String(error?.message || error || '同步失败'));
+    }
     if (!result?.ok) throw chatFail(400, 'SYNC_FAILED', result?.error || '同步失败');
     if (action === 'restore') {
       try {
-        const ledgerPath = path.join(DATA_DIR, 'sync-ledger.json');
         let ledger = {};
         try { ledger = JSON.parse(fs.readFileSync(ledgerPath, 'utf8')); } catch { ledger = {}; }
         const pending = Array.isArray(ledger.pending_restore) ? ledger.pending_restore : [];
         // restore 已按 manifest 还原；清空受影响条目的同步台账，避免后续再次移除未同步内容
         ledger.entries = {};
+        fs.mkdirSync(ledgerDir, { recursive: true });
         fs.writeFileSync(ledgerPath, JSON.stringify(ledger, null, 2), 'utf8');
         void pending;
       } catch { /* ignore */ }

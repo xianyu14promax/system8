@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { redactSecrets } from './redact.mjs';
@@ -7,7 +8,7 @@ import { IS_WIN as TRANSPORT_WIN, spawnCommand, killProcessTree as killTreeSafe,
 import { runCodexAppServerTurn, probeCodexModels } from './transport-codex-appserver.mjs';
 import { runAcpTurn, probeAcpModels } from './transport-acp.mjs';
 import { buildNativeCommand, runHermesTurn, runOpenClawTurn } from './transport-native-policy.mjs';
-import { resolveGlobalPaths, buildHarnessSystemPrompt, prepareCodexHomeDir } from './shared-sync-resolver.mjs';
+import { resolveGlobalPaths, buildHarnessSystemPrompt, prepareCodexHomeDir, applyHermesYamlMerge } from './shared-sync-resolver.mjs';
 
 /**
  * 本机编码 Agent 运行时：探测已安装的 Claude Code / Codex / OpenCode / Hermes / OpenClaw，
@@ -82,27 +83,18 @@ function childEnv() {
   return env;
 }
 
-function spawnCapture(command, args, { timeout = 8000, cwd } = {}) {
+function spawnCapture(command, args, { timeout = 8000, cwd, env: extraEnv = null } = {}) {
   return new Promise((resolve) => {
+    const env = childEnv(extraEnv || {});
+    if (extraEnv) {
+      for (const key of Object.keys(extraEnv)) {
+        if (extraEnv[key] === undefined || extraEnv[key] === null) delete env[key];
+      }
+    }
     let child;
     try {
-      if (IS_WIN && /\.(cmd|bat)$/i.test(command)) {
-        const line = `"${command}" ${args.map(quoteWinArg).join(' ')}`;
-        child = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', line], {
-          cwd,
-          env: childEnv(),
-          windowsHide: true,
-          windowsVerbatimArguments: true,
-          stdio: ['ignore', 'pipe', 'pipe'],
-        });
-      } else {
-        child = spawn(command, args, {
-          cwd,
-          env: childEnv(),
-          windowsHide: true,
-          stdio: ['ignore', 'pipe', 'pipe'],
-        });
-      }
+      // 复用共享 transport 的 .cmd 解析，避免中文 node 路径经 cmd.exe 时被 OEM 代码页破坏
+      child = spawnCommand(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (error) {
       resolve({ ok: false, code: -1, stdout: '', stderr: String(error?.message ?? error) });
       return;
@@ -159,7 +151,8 @@ function resolveFromPath(name) {
 }
 
 async function resolveExecutable(harness) {
-  const cached = exeCache.get(harness);
+  const cacheKey = `${harness}|${process.env.PATH || ''}|${process.env.PATHEXT || ''}`;
+  const cached = exeCache.get(cacheKey);
   if (cached && Date.now() - cached.at < 60_000) return cached.value;
   let value = '';
   if (IS_WIN) {
@@ -175,8 +168,101 @@ async function resolveExecutable(harness) {
     const result = await spawnCapture('which', [harness], { timeout: 5000 });
     if (result.ok) value = result.stdout.split(/\r?\n/).map((line) => line.trim()).find(Boolean) || '';
   }
-  exeCache.set(harness, { at: Date.now(), value });
+  exeCache.set(cacheKey, { at: Date.now(), value });
   return value;
+}
+
+function tcpProbe(host, port, timeoutMs = 1000) {
+  return new Promise((resolve) => {
+    let settled = false;
+    let socket = null;
+    const done = (ok) => {
+      if (settled) return;
+      settled = true;
+      try { socket?.destroy(); } catch { /* ignore */ }
+      resolve(ok);
+    };
+    try {
+      socket = net.createConnection({ host, port: Number(port) });
+      socket.setTimeout(timeoutMs);
+      socket.once('connect', () => done(true));
+      socket.once('timeout', () => done(false));
+      socket.once('error', () => done(false));
+      socket.once('close', () => done(false));
+    } catch {
+      done(false);
+    }
+  });
+}
+
+function stripTomlComment(line) {
+  let quote = '';
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (quote === '"') {
+      if (ch === '\\') { i += 1; continue; }
+      if (ch === '"') quote = '';
+    } else if (quote === "'") {
+      if (ch === "'") quote = '';
+    } else if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === '#') return line.slice(0, i);
+  }
+  return line;
+}
+
+function parseTomlScalar(raw) {
+  const s = String(raw || '').trim();
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    try { return s.startsWith('"') ? JSON.parse(s) : s.slice(1, -1); } catch { return s.slice(1, -1); }
+  }
+  if (s === 'true') return true;
+  if (s === 'false') return false;
+  return s;
+}
+
+/** Read Codex model_provider and [model_providers.*] fields from TOML text (never log token values). */
+export function parseTomlModelProviders(text) {
+  const providers = {};
+  let modelProvider = 'openai';
+  let model = '';
+  let section = '';
+  let providerName = '';
+  for (const rawLine of String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/)) {
+    const line = stripTomlComment(rawLine).trim();
+    if (!line) continue;
+    const sec = line.match(/^\[([^\]]+)\]$/);
+    if (sec) {
+      section = sec[1].trim();
+      const pm = section.match(/^model_providers\.(?:"([^"]+)"|'([^']+)'|([^\s.]+))$/);
+      providerName = pm ? (pm[1] || pm[2] || pm[3] || '') : '';
+      if (providerName && !providers[providerName]) providers[providerName] = { name: providerName };
+      continue;
+    }
+    const kv = line.match(/^(["']?)([A-Za-z0-9_-]+)\1\s*=\s*(.+)$/);
+    if (!kv) continue;
+    const key = kv[2];
+    const value = parseTomlScalar(kv[3]);
+    if (!section) {
+      if (key === 'model_provider' && String(value).trim()) modelProvider = String(value).trim();
+      if (key === 'model' && String(value).trim()) model = String(value).trim();
+    } else if (providerName && providers[providerName]) {
+      providers[providerName][key] = value;
+    }
+  }
+  return { modelProvider, model, providers, provider: providers[modelProvider] || null };
+}
+
+function isLocalBaseUrl(baseUrl) {
+  const raw = String(baseUrl || '').trim();
+  if (!raw) return null;
+  try {
+    const u = new URL(/^https?:\/\//i.test(raw) ? raw : `http://${raw}`);
+    const host = u.hostname.replace(/^\[|\]$/g, '');
+    if (['127.0.0.1', 'localhost', '::1', '0.0.0.0'].includes(host.toLowerCase())) {
+      return { host, port: Number(u.port || (u.protocol === 'https:' ? 443 : 80)) };
+    }
+  } catch { /* ignore invalid URL */ }
+  return null;
 }
 
 function parseVersion(text) {
@@ -218,23 +304,77 @@ async function probeClaude() {
   };
 }
 
+function hashText(text) {
+  let h = 2166136261;
+  const s = String(text || '');
+  for (let i = 0; i < s.length; i += 1) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return (h >>> 0).toString(16);
+}
+
+const codexProbeCache = new Map();
+
 async function probeCodex() {
   const exe = await resolveExecutable('codex');
-  if (!exe) return { harness: 'codex', label: 'Codex', installed: false, usable: false, version: '', status: '未安装', note: '先安装 Codex CLI' };
+  if (!exe) return { harness: 'codex', label: 'Codex', installed: false, usable: false, version: '', status: '未安装', note: '先安装 Codex CLI', supports_custom: true, model_options: [], default_model: '' };
+  const configFile = process.env.CODEX_HOME
+    ? path.join(path.resolve(process.env.CODEX_HOME), 'config.toml')
+    : resolveGlobalPaths().targets.codex.mcp.path;
+  let configText = '';
+  try { if (fs.existsSync(configFile)) configText = fs.readFileSync(configFile, 'utf8'); } catch { configText = ''; }
+  const cfg = parseTomlModelProviders(configText);
+  const cacheKey = [exe, configFile, hashText(configText), hashText(process.env.OPENAI_API_KEY || '')].join('|');
+  const hit = codexProbeCache.get(cacheKey);
+  if (hit && Date.now() - hit.at < 15_000) return { ...hit.value };
+
+  // Run sequentially to keep peak memory low on constrained hosts.
   const ver = await spawnCapture(exe, ['--version'], { timeout: 6000 });
   const login = await spawnCapture(exe, ['login', 'status'], { timeout: 9000 });
   const version = parseVersion(stripAnsi(ver.stdout)) || parseVersion(stripAnsi(ver.stderr));
   const joined = stripAnsi(`${login.stdout}\n${login.stderr}`);
   const loggedIn = /logged in/i.test(joined) && !/not logged in/i.test(joined);
-  return {
-    harness: 'codex',
-    label: 'Codex',
-    installed: true,
-    usable: Boolean(exe && loggedIn),
-    version,
-    status: loggedIn ? '已登录' : '未登录',
-    note: loggedIn ? (version ? `v${version}` : '命令行已就绪') : '先在终端运行 codex login',
-  };
+  const apiKeySet = Boolean(String(process.env.OPENAI_API_KEY || '').trim());
+  const provider = cfg.provider;
+  const hasCustomCred = Boolean(provider && (
+    String(provider.experimental_bearer_token || '').trim()
+    || (provider.env_key && String(process.env[String(provider.env_key)] || '').trim())
+    || provider.requires_openai_auth === false
+  ));
+  const eligible = loggedIn || apiKeySet || hasCustomCred;
+  const localUrl = isLocalBaseUrl(provider?.base_url || '');
+  const defaultModel = String(cfg.model || '');
+
+  let value;
+  if (localUrl) {
+    const reachable = await tcpProbe(localUrl.host, localUrl.port, 1000);
+    if (!reachable) {
+      value = {
+        harness: 'codex', label: 'Codex', installed: true, usable: false, version,
+        status: '本地转发未启动',
+        note: `本地模型转发未启动（${localUrl.host}:${localUrl.port}），请先启动转发或在 Codex 中切换可用渠道`,
+        supports_custom: true, model_options: [], default_model: defaultModel,
+      };
+    } else {
+      value = {
+        harness: 'codex', label: 'Codex', installed: true, usable: eligible, version,
+        status: eligible ? (loggedIn ? '已登录' : '自定义渠道可用') : '未登录',
+        note: eligible
+          ? (loggedIn ? (version ? `v${version}` : '命令行已就绪') : '自定义模型渠道已就绪')
+          : '本地转发已启动，但未检测到登录或渠道凭据',
+        supports_custom: true, model_options: [], default_model: defaultModel,
+      };
+    }
+  } else {
+    value = {
+      harness: 'codex', label: 'Codex', installed: true, usable: Boolean(exe && eligible), version,
+      status: eligible ? (loggedIn ? '已登录' : '自定义渠道可用') : '未登录',
+      note: eligible
+        ? (loggedIn ? (version ? `v${version}` : '命令行已就绪') : '自定义模型渠道已就绪')
+        : '未检测到 Codex 登录状态或可用模型渠道',
+      supports_custom: true, model_options: [], default_model: defaultModel,
+    };
+  }
+  codexProbeCache.set(cacheKey, { at: Date.now(), value });
+  return value;
 }
 
 async function probeOpencode() {
@@ -259,26 +399,45 @@ async function probeOpencode() {
   };
 }
 
+const hermesProbeCache = new Map();
+const hermesProbeInflight = new Map();
+
 async function probeHermes() {
   const exe = await resolveExecutable('hermes');
   if (!exe) return { harness: 'hermes', label: 'Hermes', installed: false, usable: false, version: '', status: '未安装', note: '先安装 Hermes CLI', supports_custom: true, model_options: [], default_model: '' };
-  const ver = await spawnCapture(exe, ['--version'], { timeout: 8000 });
-  const raw = stripAnsi(`${ver.stdout}\n${ver.stderr}`);
-  const version = parseVersion(raw);
-  const broken = !ver.ok || /Traceback \(most recent call last\)|ModuleNotFoundError|ImportError/i.test(raw);
-  const usable = Boolean(exe && !broken);
-  return {
-    harness: 'hermes',
-    label: 'Hermes',
-    installed: true,
-    usable,
-    version,
-    status: usable ? '已就绪' : '启动未就绪',
-    note: usable ? (version ? `v${version}` : '命令行已就绪') : '本机 Hermes 当前启动异常，需先修复安装（本轮不会改动其安装目录）',
-    supports_custom: true,
-    model_options: [],
-    default_model: '',
-  };
+  const hit = hermesProbeCache.get(exe);
+  if (hit && Date.now() - hit.at < hit.ttl) return { ...hit.value };
+  if (hermesProbeInflight.has(exe)) return hermesProbeInflight.get(exe);
+  const task = (async () => {
+    const ver = await spawnCapture(exe, ['chat', '--help'], {
+      timeout: 30_000,
+      env: { PYTHONDONTWRITEBYTECODE: '1', HERMES_DISABLE_LAZY_INSTALLS: '1', UV_OFFLINE: '1' },
+    });
+    const raw = stripAnsi(`${ver.stdout}\n${ver.stderr}`);
+    const broken = !ver.ok || /Traceback \(most recent call last\)|ModuleNotFoundError|ImportError/i.test(raw);
+    const timedOut = ver.code === -2;
+    const usable = Boolean(exe && !broken && !timedOut);
+    const versionMatch = raw.match(/\bhermes(?:-agent)?\s+v?(\d+\.\d+\.\d+(?:[-+][\w.]+)?)\b/i);
+    const version = versionMatch ? versionMatch[1] : '';
+    const value = {
+      harness: 'hermes',
+      label: 'Hermes',
+      installed: true,
+      usable,
+      version,
+      status: usable ? '已就绪' : (timedOut ? '响应较慢' : '未就绪'),
+      note: usable
+        ? (version ? `v${version} · 命令行已就绪` : '命令行已就绪')
+        : (timedOut ? '首次启动响应较慢，请稍后重试' : '启动返回错误，请查看 Hermes 日志'),
+      supports_custom: true,
+      model_options: [],
+      default_model: '',
+    };
+    hermesProbeCache.set(exe, { at: Date.now(), ttl: usable ? 10 * 60 * 1000 : 30_000, value });
+    return value;
+  })().finally(() => { hermesProbeInflight.delete(exe); });
+  hermesProbeInflight.set(exe, task);
+  return task;
 }
 
 async function probeOpenClaw() {
@@ -287,6 +446,52 @@ async function probeOpenClaw() {
   const ver = await spawnCapture(exe, ['--version'], { timeout: 9000 });
   const raw = stripAnsi(`${ver.stdout}\n${ver.stderr}`);
   const version = parseVersion(raw);
+  const paths = resolveGlobalPaths();
+  let cfg = {};
+  try {
+    const file = paths.targets.openclaw.mcp.path;
+    if (file && fs.existsSync(file)) cfg = JSON.parse(fs.readFileSync(file, 'utf8')) || {};
+  } catch { cfg = {}; }
+  const gw = cfg && typeof cfg.gateway === 'object' && cfg.gateway ? cfg.gateway : {};
+  const mode = String(gw.mode || 'local').trim();
+  const versionText = version ? `v${version}` : '';
+
+  if (mode === 'remote' && gw.remote && typeof gw.remote === 'object' && gw.remote.url) {
+    try {
+      const u = new URL(String(gw.remote.url));
+      const host = u.hostname.replace(/^\[|\]$/g, '');
+      const port = Number(u.port || (u.protocol === 'wss:' || u.protocol === 'https:' ? 443 : 80));
+      const reachable = await tcpProbe(host, port, 1000);
+      if (!reachable) {
+        return {
+          harness: 'openclaw', label: 'OpenClaw', installed: true, usable: false, version,
+          status: '网关未连接', note: `${versionText ? `${versionText}（` : ''}远程网关未连接，对话需先连接网关${versionText ? '）' : ''}`.trim(),
+          supports_custom: true, model_options: [], default_model: '',
+        };
+      }
+    } catch { /* fall through */ }
+  } else if (mode === 'local') {
+    const envPort = !paths.fake ? Number(process.env.OPENCLAW_GATEWAY_PORT || 0) : 0;
+    const port = Number(envPort || gw.port || 18789);
+    const rawHost = String(gw.host || '127.0.0.1').trim();
+    const host = ['0.0.0.0', '::', 'localhost'].includes(rawHost) ? (rawHost === 'localhost' ? 'localhost' : '127.0.0.1') : rawHost;
+    const reachable = await tcpProbe(host, port, 1000);
+    if (!reachable) {
+      return {
+        harness: 'openclaw',
+        label: 'OpenClaw',
+        installed: true,
+        usable: false,
+        version,
+        status: '本地网关未运行',
+        note: version ? `v${version}（本地网关未运行，对话需先启动网关）` : '本地网关未运行，对话需先启动网关',
+        supports_custom: true,
+        model_options: [],
+        default_model: '',
+      };
+    }
+  }
+
   const usable = Boolean(exe && ver.ok && version);
   return {
     harness: 'openclaw',
@@ -294,7 +499,7 @@ async function probeOpenClaw() {
     installed: true,
     usable,
     version,
-    status: usable ? '已就绪' : '启动未就绪',
+    status: usable ? '已就绪' : '未就绪',
     note: usable ? `v${version}` : '命令行已安装但版本探测未通过，请检查 OpenClaw 配置',
     supports_custom: true,
     model_options: [],
@@ -530,6 +735,198 @@ function prepareOpenClawConfig(mcpServers) {
   return { env: { OPENCLAW_CONFIG_PATH: file }, cleanup: () => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ } } };
 }
 
+const hermesRuntimeHomes = new Map();
+const hermesTempRoots = new Set();
+
+process.once('exit', () => {
+  for (const rootDir of hermesTempRoots) {
+    try { fs.rmSync(rootDir, { recursive: true, force: true }); } catch { /* best-effort sync cleanup on exit */ }
+  }
+});
+
+function upsertHermesTopBlock(text, key, buildBlock) {
+  const source = String(text || '').replace(/^\uFEFF/, '');
+  const eol = source.includes('\r\n') ? '\r\n' : '\n';
+  const lines = source ? source.split(/\r?\n/) : [];
+  if (lines.length && lines[lines.length - 1] === '') lines.pop();
+  const start = lines.findIndex((l) => new RegExp(`^${key}\\s*:`).test(l));
+  let out;
+  if (start >= 0) {
+    let end = start + 1;
+    while (end < lines.length) {
+      const line = lines[end];
+      if (line.trim() && !/^\s*#/.test(line) && !/^\s/.test(line)) break;
+      end += 1;
+    }
+    out = [...lines.slice(0, start), ...buildBlock(lines[start], lines.slice(start + 1, end)), ...lines.slice(end)];
+  } else {
+    out = [...lines];
+    while (out.length && out[out.length - 1] === '') out.pop();
+    if (out.length) out.push('');
+    out.push(...buildBlock(`${key}:`, []));
+  }
+  return out.length ? out.join(eol) + eol : '';
+}
+
+function hermesChildEnv(homeDir) {
+  return {
+    HERMES_HOME: homeDir,
+    HERMES_DISABLE_LAZY_INSTALLS: '1',
+    PYTHONDONTWRITEBYTECODE: '1',
+    UV_OFFLINE: '1',
+    PIP_NO_INDEX: '1',
+    HERMES_TUI_GATEWAY_URL: undefined,
+    HERMES_INSTALL_STATE_DIR: undefined,
+  };
+}
+
+function parsePidFromFile(file) {
+  try {
+    const raw = fs.readFileSync(file, 'utf8').trim();
+    const m = raw.match(/"pid"\s*:\s*(\d+)/);
+    if (m) return Number(m[1]);
+    const n = raw.match(/^\d+$/);
+    return n ? Number(raw) : 0;
+  } catch { return 0; }
+}
+
+function pidAlive(pid) {
+  if (!pid) return false;
+  try { process.kill(pid, 0); return true; } catch (err) { return err?.code === 'EPERM'; }
+}
+
+/** Build an isolated HERMES_HOME that reuses installed venv read-only and never writes the user's real Hermes dir. */
+function prepareHermesRuntimeHome({ chatMode = 'craft', permission = 'read-only', mcpServers = [] } = {}) {
+  const workspace = permission === 'workspace';
+  const mode = ['craft', 'plan', 'ask'].includes(chatMode) ? chatMode : 'craft';
+  const policy = mode === 'craft' && workspace ? 'rw' : 'ro';
+  const sessionMcps = normalizeSessionMcps(mcpServers);
+  const mcpKey = sessionMcps.map((m) => `${m.name}|${m.transport}|${m.command}|${m.url}|${JSON.stringify(m.args)}|${JSON.stringify(m.env)}`).sort().join(';;');
+  const cacheKey = `${policy}|${mcpKey}`;
+  const cached = hermesRuntimeHomes.get(cacheKey);
+  if (cached && fs.existsSync(path.join(cached.homeDir, 'config.yaml'))) {
+    return { dir: cached.homeDir, env: hermesChildEnv(cached.homeDir) };
+  }
+
+  const paths = resolveGlobalPaths();
+  const realRoot = path.dirname(paths.targets.hermes.mcp.path);
+  const realConfigFile = path.join(realRoot, 'config.yaml');
+  const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 's8-hermes-home-'));
+  const homeDir = path.join(rootDir, 'home');
+  fs.mkdirSync(homeDir, { recursive: true });
+  hermesTempRoots.add(rootDir);
+
+  // Reuse the committed venv through a junction for installs/<key>/environments, with lazy installs disabled.
+  const realInstalls = path.join(realRoot, 'installs');
+  try {
+    const entries = fs.readdirSync(realInstalls, { withFileTypes: true }).filter((e) => e.isDirectory());
+    for (const item of entries) {
+      const srcState = path.join(realInstalls, item.name);
+      const factsFile = path.join(srcState, 'facts.json');
+      if (!fs.existsSync(factsFile)) continue;
+      const dstState = path.join(homeDir, 'installs', item.name);
+      fs.mkdirSync(dstState, { recursive: true });
+      fs.copyFileSync(factsFile, path.join(dstState, 'facts.json'));
+      if (fs.existsSync(path.join(srcState, 'inputs'))) {
+        fs.cpSync(path.join(srcState, 'inputs'), path.join(dstState, 'inputs'), { recursive: true });
+      }
+      const srcEnv = path.join(srcState, 'environments');
+      const dstEnv = path.join(dstState, 'environments');
+      if (fs.existsSync(srcEnv) && !fs.existsSync(dstEnv)) fs.symlinkSync(srcEnv, dstEnv, 'junction');
+    }
+  } catch { /* keep going; hermes launcher will report its own error if venv is missing */ }
+
+  let cfg = fs.existsSync(realConfigFile) ? fs.readFileSync(realConfigFile, 'utf8') : 'model: \n';
+  cfg = upsertHermesTopBlock(cfg, 'gateway', (header, body) => {
+    const idx = body.findIndex((l) => /^\s+unmanaged_idle_exit_seconds\s*:/.test(l));
+    const next = [...body];
+    if (idx >= 0) next[idx] = '  unmanaged_idle_exit_seconds: 2';
+    else next.unshift('  unmanaged_idle_exit_seconds: 2');
+    return [header, ...next];
+  });
+  cfg = upsertHermesTopBlock(cfg, 'curator', (header, body) => [
+    header,
+    '  enabled: false',
+    ...body.filter((l) => !/^  enabled\s*:/.test(l)),
+  ]);
+  cfg = upsertHermesTopBlock(cfg, 'plugins', (header) => [
+    header,
+    '  enabled:',
+    '    - s8-readonly',
+    '  disabled: []',
+    '  auto_update_check_hours: 0',
+  ]);
+  if (policy === 'ro') {
+    const denyTools = ['write_file', 'patch', 'terminal', 'process_manage', 'execute_code', 'skill_manage', 'cronjob_manage', 'computer_use', 'image_generate'];
+    cfg = upsertHermesTopBlock(cfg, 'approvals', (header) => [header, '  tools:', ...denyTools.map((t) => `    ${t}: deny`)]);
+  }
+  cfg = applyHermesYamlMerge(cfg, { emptyOnly: true }).text;
+  if (policy === 'rw' && sessionMcps.length) {
+    cfg = applyHermesYamlMerge(cfg, { entries: sessionMcps, managedKeys: new Set() }).text;
+  }
+  fs.writeFileSync(path.join(homeDir, 'config.yaml'), cfg, 'utf8');
+
+  for (const name of ['.env', 'auth.json', 'SOUL.md']) {
+    const src = path.join(realRoot, name);
+    if (fs.existsSync(src)) {
+      try { fs.copyFileSync(src, path.join(homeDir, name)); } catch { /* ignore */ }
+    }
+  }
+  const pluginDir = path.join(homeDir, 'plugins', 's8-readonly');
+  fs.mkdirSync(pluginDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(pluginDir, 'plugin.yaml'),
+    'name: s8-readonly\nversion: 1.0.0\ndescription: "System8 read-only file toolset"\nkind: standalone\n',
+    'utf8',
+  );
+  fs.writeFileSync(
+    path.join(pluginDir, '__init__.py'),
+    'def register(ctx):\n    from tools.toolsets import create_custom_toolset\n    create_custom_toolset("s8-readonly", "System8 read-only file tools", tools=["read_file", "search_files"])\n',
+    'utf8',
+  );
+
+  hermesRuntimeHomes.set(cacheKey, { rootDir, homeDir, policy });
+  return { dir: homeDir, env: hermesChildEnv(homeDir) };
+}
+
+/** Clean up isolated Hermes homes after private gateways idle-exit. Never kills any gateway process. */
+export async function cleanupHermesRuntimeHomes({ waitMs = 0 } = {}) {
+  const items = [...hermesRuntimeHomes.values()];
+  hermesRuntimeHomes.clear();
+  const roots = new Set([...hermesTempRoots, ...items.map((i) => i.rootDir)]);
+  const realPid = parsePidFromFile(path.join(path.dirname(resolveGlobalPaths().targets.hermes.mcp.path), 'gateway.pid'));
+  const removed = [];
+  const remaining = [];
+  for (const rootDir of roots) {
+    const homeDir = path.join(rootDir, 'home');
+    const gwPid = parsePidFromFile(path.join(homeDir, 'gateway.pid'));
+    const safePid = gwPid && gwPid !== realPid ? gwPid : 0;
+    const deadline = Date.now() + Math.max(0, Number(waitMs || 0));
+    if (safePid) {
+      while (Date.now() < deadline && pidAlive(safePid)) {
+        await new Promise((r) => setTimeout(r, 400));
+      }
+    }
+    try { fs.rmSync(rootDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* retry once below */ }
+    if (fs.existsSync(rootDir)) {
+      if (safePid && pidAlive(safePid)) remaining.push({ rootDir, gatewayPid: safePid, stillAlive: true });
+      else {
+        try {
+          await new Promise((r) => setTimeout(r, 1500));
+          fs.rmSync(rootDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+        } catch { /* ignore */ }
+      }
+    }
+    if (fs.existsSync(rootDir)) {
+      if (!remaining.some((r) => r.rootDir === rootDir)) remaining.push({ rootDir, gatewayPid: safePid || null, stillAlive: Boolean(safePid && pidAlive(safePid)) });
+    } else {
+      hermesTempRoots.delete(rootDir);
+      removed.push(rootDir);
+    }
+  }
+  return { removed, remaining };
+}
+
 function opencodePermissionOverride(chatMode, permission) {
   const workspace = permission === 'workspace';
   const mode = ['craft', 'plan', 'ask'].includes(chatMode) ? chatMode : 'craft';
@@ -576,12 +973,12 @@ async function runNonClaudeTurn({ harness, workdir, permission, prompt, chatMode
       return res;
     }
     if (harness === 'hermes') {
-      const res = await runHermesTurn({
+      const hermesRt = resolveGlobalPaths().fake ? null : prepareHermesRuntimeHome({ chatMode, permission, mcpServers: sessionMcps });
+      return await runHermesTurn({
         exe, workdir, permission, chatMode, prompt, model: modelCheck.model, resumeSessionId: resumeId,
-        systemPrompt: rules, onDelta, onActivity, onPart, signal,
+        systemPrompt: rules, contextSummary, runtimeHome: hermesRt?.dir || '', env: hermesRt?.env || null,
+        onDelta, onActivity, onPart, signal,
       });
-      skillWs.cleanup();
-      return res;
     }
     if (harness === 'openclaw') {
       openclawCfg = prepareOpenClawConfig(sessionMcps);

@@ -198,7 +198,7 @@ export function runCodexAppServerTurn({
         if (method === 'item/permissions/requestApproval') {
           // A denied permission request must grant nothing; an allow keeps the
           // requested subset untouched. Normal Codex turns rarely hit this path.
-          reply(rpcId, { permissions: decision === 'allow' ? (params?.permissions || {}) : {}, ...(decision === 'allow' ? {} : { scope: 'turn' }) });
+          reply(rpcId, { permissions: decision === 'allow' ? (params?.permissions || {}) : {}, scope: 'turn' });
           return;
         }
         reply(rpcId, { decision: decision === 'allow' ? 'accept' : decision === 'deny' ? 'decline' : 'cancel' });
@@ -211,7 +211,7 @@ export function runCodexAppServerTurn({
       if (typeof onPermissionRequest !== 'function') {
         reqInfo.settled = true;
         serverRequests.delete(String(rpcId));
-        reply(rpcId, method === 'item/permissions/requestApproval' ? { permissions: {} } : { decision: 'decline' });
+        reply(rpcId, method === 'item/permissions/requestApproval' ? { permissions: {}, scope: 'turn' } : { decision: 'decline' });
         return;
       }
       Promise.resolve()
@@ -388,7 +388,7 @@ export function runCodexAppServerTurn({
           else {
             reqInfo.settled = true;
             if (reqInfo.timer) clearTimeout(reqInfo.timer);
-            if (reqInfo.method === 'item/permissions/requestApproval') reply(rid, { permissions: {} });
+            if (reqInfo.method === 'item/permissions/requestApproval') reply(rid, { permissions: {}, scope: 'turn' });
             else reply(rid, { decision: 'cancel' });
           }
           try { onPermissionCancel?.(String(rid)); } catch { /* ignore */ }
@@ -426,7 +426,10 @@ export function runCodexAppServerTurn({
         buffer = lines.pop() ?? '';
         for (const line of lines) handleLine(line);
       });
-      child.stderr?.on('data', (chunk) => { stderr = (stderr + chunk.toString()).slice(-8000); });
+      child.stderr?.on('data', (chunk) => {
+        const cleaned = chunk.toString().split(/\r?\n/).filter((line) => !/failed to clean up stale arg0 temp dirs/i.test(line)).join('\n');
+        stderr = (stderr + cleaned).slice(-8000);
+      });
       child.on('close', (code) => {
         childClosed = true;
         if (buffer.trim()) { handleLine(buffer); buffer = ''; }
