@@ -1,0 +1,76 @@
+{
+  "name": "evidence-ledger",
+  "version": "0.1.0",
+  "description": "交付账本：把每次交付写成可追溯的一行，记录 run、执行者、产物哈希和验收结论。",
+  "category": "交付治理",
+  "publisher": "company",
+  "visibility": "company",
+  "status": "published",
+  "published_at": "2026-11-25T09:00:00.000Z",
+  "release_notes": "首个版本：账本写入与账本复核两项技能。",
+  "entry_skill": "ledger-write",
+  "skills": [
+    {
+      "name": "ledger-write",
+      "title": "写一行交付账",
+      "path": "skills/ledger-write/SKILL.md",
+      "description": "把 run、执行者、版本、产物哈希、验收结论写成一行。"
+    },
+    {
+      "name": "ledger-audit",
+      "title": "复核账本",
+      "path": "skills/ledger-audit/SKILL.md",
+      "description": "重算哈希、比对版本，找出对不上的行。"
+    }
+  ],
+  "checklist": "checklists/acceptance.md",
+  "instructions": "instructions.md",
+  "inputs": [
+    { "name": "run", "type": "object", "required": true, "description": "run_id、agent、capacity、产物清单" }
+  ],
+  "outputs": [
+    { "name": "ledger.md", "type": "markdown", "required": true, "description": "交付账本，一行一次交付" }
+  ],
+  "not_applicable": [
+    "需要审批流程或财务对账的场景"
+  ],
+  "boundaries": [
+    "只记录用户主动提交的交付，不采集本地执行过程"
+  ],
+  "dependencies": [],
+  "runtime_compatibility": [
+    {
+      "runtime": "claude-code",
+      "version_range": ">=1.0.0",
+      "os": ["windows", "macos", "linux"],
+      "required_components": ["文件读写"],
+      "install_method": "把 skills/* 复制到项目 .claude/skills 下",
+      "verified": true,
+      "known_limits": ""
+    },
+    {
+      "runtime": "hermes",
+      "version_range": ">=0.8.0",
+      "os": ["windows", "macos", "linux"],
+      "required_components": ["文件读写", "MCP 客户端"],
+      "install_method": "把 skills/* 复制到 Hermes 的 skills 目录",
+      "verified": true,
+      "known_limits": ""
+    }
+  ],
+  "required_permissions": [
+    {
+      "kind": "filesystem",
+      "level": "write",
+      "target": "用户选择的本地工作目录",
+      "reason": "写入 ledger.md",
+      "scope": null
+    }
+  ],
+  "verification_requirements": [
+    { "key": "structure", "label": "能力包结构检查", "type": "structure", "required": true },
+    { "key": "manifest", "label": "Manifest 字段检查", "type": "manifest", "required": true },
+    { "key": "runtime", "label": "Runtime 兼容性检查", "type": "runtime", "required": true },
+    { "key": "real_run", "label": "本地真实运行验证", "type": "real_run", "required": true }
+  ]
+}

@@ -2,6 +2,9 @@ import { Tabs } from './ui';
 
 const HUB = [
   { key: 'capabilities', label: '能力发现', to: '/capabilities' },
+  { key: 'mine', label: '我的能力', to: '/capabilities/mine' },
+  { key: 'feedback', label: '我的反馈', to: '/feedback' },
+  { key: 'verifications', label: '验证记录', to: '/verifications' },
   { key: 'packages', label: '能力包', to: '/packages' },
   { key: 'skills', label: '技能', to: '/skills' },
   { key: 'standards', label: '标准', to: '/standards' },

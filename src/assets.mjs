@@ -60,34 +60,73 @@ export function initAssets() {
     const legacyId = `legacy_${crypto.createHash('sha256').update(String(row.result_id)).digest('hex').slice(0, 32)}`;
     insertLegacy.run(legacyId, row.result_id, row.decision, row.note, row.decided_by, row.decided_at);
   }
+
+  // P3：获取记录需要状态、来源与授权快照；旧行默认视为 active/web。
+  const columns = new Set(getDb().prepare('PRAGMA table_info(acquisitions)').all().map((row) => row.name));
+  for (const [name, ddl] of [
+    ['status', "TEXT NOT NULL DEFAULT 'active'"],
+    ['source', "TEXT NOT NULL DEFAULT 'web'"],
+    ['granted_permissions', "TEXT NOT NULL DEFAULT '[]'"],
+    ['revoked_at', 'TEXT'],
+  ]) {
+    if (!columns.has(name)) getDb().exec(`ALTER TABLE acquisitions ADD COLUMN ${name} ${ddl}`);
+  }
 }
 
 function nowIso() {
   return new Date().toISOString();
 }
 
-export function acquireCapability(personId, packName, version, note = '') {
+export function acquireCapability(personId, packName, version, note = '', extra = {}) {
   const at = nowIso();
+  const granted = JSON.stringify(extra.granted_permissions ?? []);
+  const source = String(extra.source ?? 'web');
   getDb().prepare(`
-    INSERT INTO acquisitions(person_id, pack_name, version, acquired_at, note)
-    VALUES (?, ?, ?, ?, ?)
+    INSERT INTO acquisitions(person_id, pack_name, version, acquired_at, note, status, source, granted_permissions, revoked_at)
+    VALUES (?, ?, ?, ?, ?, 'active', ?, ?, NULL)
     ON CONFLICT(person_id, pack_name) DO UPDATE SET
       version = excluded.version,
       acquired_at = excluded.acquired_at,
-      note = excluded.note
-  `).run(personId, packName, version, at, note);
-  return { pack_name: packName, version, acquired_at: at };
+      note = excluded.note,
+      status = 'active',
+      source = excluded.source,
+      granted_permissions = excluded.granted_permissions,
+      revoked_at = NULL
+  `).run(personId, packName, version, at, note, source, granted);
+  return { pack_name: packName, version, acquired_at: at, status: 'active', source, granted_permissions: JSON.parse(granted) };
 }
 
 export function releaseCapability(personId, packName) {
-  const info = getDb().prepare('DELETE FROM acquisitions WHERE person_id = ? AND pack_name = ?').run(personId, packName);
-  return { removed: info.changes };
+  const at = nowIso();
+  const info = getDb().prepare(
+    "UPDATE acquisitions SET status = 'revoked', revoked_at = ? WHERE person_id = ? AND pack_name = ? AND status = 'active'",
+  ).run(at, personId, packName);
+  return { removed: info.changes, revoked_at: info.changes ? at : null };
 }
 
 export function listAcquisitions(personId) {
   return getDb().prepare(
-    'SELECT pack_name, version, acquired_at, note FROM acquisitions WHERE person_id = ? ORDER BY acquired_at DESC',
-  ).all(personId);
+    `SELECT pack_name, version, acquired_at, note, status, source, granted_permissions, revoked_at
+     FROM acquisitions WHERE person_id = ? AND status = 'active' ORDER BY acquired_at DESC`,
+  ).all(personId).map((row) => ({
+    ...row,
+    granted_permissions: parseList(row.granted_permissions),
+  }));
+}
+
+export function listAcquisitionHistory(personId, packName) {
+  return getDb().prepare(
+    'SELECT * FROM acquisitions WHERE person_id = ? AND pack_name = ? ORDER BY acquired_at DESC',
+  ).all(personId, packName);
+}
+
+function parseList(value) {
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
 }
 
 export function setDecision(resultId, decision, note, personId, resultVersion, artifactManifest, scope) {

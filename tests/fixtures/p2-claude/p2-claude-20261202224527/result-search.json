@@ -1,0 +1,46 @@
+{
+  "who": {
+    "id": "alice",
+    "name": "Alice",
+    "team": "content",
+    "scopes": [
+      "memory:read",
+      "memory:write",
+      "knowledge:read",
+      "skill:read",
+      "result:sync",
+      "result:read"
+    ]
+  },
+  "run": "p2-claude-20261202224527",
+  "rows": [
+    {
+      "id": "alice:p2-claude-20261202224527",
+      "person_id": "alice",
+      "run_id": "p2-claude-20261202224527",
+      "task": "P2 跨 Agent 回归：用 solo-to-team 写一条待收登记",
+      "agent": "Claude Code",
+      "visibility": "team",
+      "created_at": "2026-12-02T14:45:48.779Z",
+      "summary": "步骤与证据：\n1. whoami：person_id=alice，team=content，scope 含 knowledge:read / result:sync / result:read。\n2. skill_get(solo-to-team, dispatch-accept-verify) 与 standard_get(solo-to-team) 均返回 0.2.0；按技能第 2 节 9 栏顺序登记（技能原文末栏“建议下一棒用哪些技能”按本次任务要求略去，保持 9 栏）。\n3. knowledge_search(\"内容团队 SOP\") 仅返回 team-content 集合、visibility=team 的 4 个片段（content-sop.md 选题/制作、team-playbook.md 复盘模板），均为本次 token 授权范围，未引用其他片段。\n4. 写入 tests/fixtures/p2-claude/p2-claude-20261202224527/dispatch-line.md：单行、9 栏，任务标识 p2-claude-20261202224527，执行者 Alice / Claude Code，结果位置为文件绝对路径，验收标准“文件存在、单行、9 栏齐全、sha256 可复算”。\n5. shell 复算并回读确认当前版本：sha256=c5986b2df055e3e4289248b445e53b4ed200edf875f878ead6b20844a3cbfafb，size=327 字节，行数=1。\n6. 本结果包 visibility=team，由 Alice（员工）主动选择。\n未修改源码、ACL 或测试数据；未调用其他 MCP 服务器；未输出 token/密钥。",
+      "acceptance": {
+        "status": "pass",
+        "checklist": [
+          "任务标识唯一",
+          "9栏齐全",
+          "文件存在且单行"
+        ],
+        "notes": "文件存在、单行；按 ｜ 分隔共 9 栏；sha256=c5986b2df055e3e4289248b445e53b4ed200edf875f878ead6b20844a3cbfafb，size=327 字节，可复算。"
+      },
+      "artifacts": [
+        {
+          "name": "dispatch-line.md",
+          "sha256": "c5986b2df055e3e4289248b445e53b4ed200edf875f878ead6b20844a3cbfafb",
+          "size": 327,
+          "kind": "text",
+          "path": "alice/p2-claude-20261202224527/dispatch-line.md"
+        }
+      ]
+    }
+  ]
+}

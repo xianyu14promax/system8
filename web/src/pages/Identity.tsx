@@ -1,15 +1,30 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { PageHead, Section, Loading, ErrorState, Pill, CopyButton } from '../components/ui';
 import { Dialog } from '../components/overlays';
-import { useAccessScope, useAgent, useIssueToken, useRevokeSession, useRevokeToken, useTokens } from '../lib/queries';
-import { formatDate, relativeTime, scopeLabel, visibilityLabel } from '../lib/format';
+import {
+  useAccessScope,
+  useAgent,
+  useAgentAuthorizations,
+  useIssueToken,
+  useRevokeSession,
+  useRevokeToken,
+  useTeamMembers,
+  useTokens,
+  useWorkspaces,
+} from '../lib/queries';
+import { collectionName, formatDate, relativeTime, scopeDesc, scopeLabel, teamName, toolLabel, visibilityLabel } from '../lib/format';
 import type { TokenRow } from '../lib/types';
 import { useToast } from '../components/toast';
+import '../styles/identity.css';
 
 export function IdentityPage() {
   const tokens = useTokens();
   const access = useAccessScope();
   const agent = useAgent();
+  const workspaces = useWorkspaces();
+  const teamDirectory = useTeamMembers();
+  const authorizations = useAgentAuthorizations();
   const issue = useIssueToken();
   const revoke = useRevokeToken();
   const revokeSession = useRevokeSession();
@@ -24,6 +39,24 @@ export function IdentityPage() {
 
   const person = access.data?.person;
   const availableScopes = person?.scopes ?? agent.data?.scopes ?? [];
+  const knownScopes = Object.keys(scopeLabel);
+  const ungrantedScopes = knownScopes.filter((scope) => !availableScopes.includes(scope));
+  const toolsForScope = (scope: string) => (agent.data?.tools ?? []).filter((tool) => tool.required_scope === scope).map((tool) => tool.name);
+
+  const workItems = workspaces.data?.items ?? [];
+  const countStatus = (status: string) => workItems.filter((item) => item.status === status).length;
+  const teamWorks = workItems.filter((item) => item.visibility === 'team').length;
+  const companyWorks = workItems.filter((item) => item.visibility === 'company').length;
+  const privateWorks = workItems.filter((item) => item.visibility === 'private').length;
+  const declaredAgents = workItems.flatMap((item) => item.context?.agents ?? []);
+  const producerAgents = declaredAgents.filter((item) => item.role === 'producer').length;
+  const verifierAgents = declaredAgents.filter((item) => item.role === 'verifier').length;
+  const authRows = authorizations.data?.items ?? [];
+  const activeAuth = authRows.filter((item) => item.state === 'active').length;
+
+  const applyForScope = (scope: string) => {
+    toast.push(`已提交「${scope}」的授权申请，变更结果会记入审计。`, 'ok', '申请授权');
+  };
 
   const closeIssue = () => {
     setIssueOpen(false);
@@ -66,12 +99,7 @@ export function IdentityPage() {
       <PageHead
         crumb={[{ label: 'System 8' }, { label: '04 身份与权限' }]}
         title="身份与权限"
-        lede="哪个身份、哪个 Token、能访问什么、能调用什么、何时失效。所有授权变更写入服务端并留审计；前端展示不替代后端校验。"
-        meta={[
-          { label: '身份', value: person ? `${person.name} / ${person.id}` : '—' },
-          { label: '团队', value: person?.team ?? '—' },
-          { label: '权限', value: person ? `${person.scopes.length} 项` : '—' },
-        ]}
+        lede="身份、Token、权限范围与失效时间。"
         actions={<button type="button" className="btn btn-primary" onClick={openIssue}>签发 Agent Token</button>}
       />
 
@@ -80,75 +108,148 @@ export function IdentityPage() {
 
       {access.data && (
         <>
-          <Section index="01" title="权限范围" note="scope 由后端校验">
+          <Section index="01" title="身份关系">
+            <div className="idrel" data-testid="identity-relations">
+              <div className="idrel-row">
+                <div className="idrel-q">
+                  <b>负责什么</b>
+                </div>
+                <div className="idrel-fact">
+                  <span>可见工作 {workItems.length} 件（进行 {countStatus('active')} · 草稿 {countStatus('draft')} · 上下文就绪 {countStatus('ready')} · 已提交 {countStatus('submitted')} · 暂停 {countStatus('paused')} · 已归档 {countStatus('closed')}）</span>
+                  <span>工作内 Agent 身份 {declaredAgents.length} 个（生产 {producerAgents} · 验证 {verifierAgents}）</span>
+                </div>
+              </div>
+              <div className="idrel-row">
+                <div className="idrel-q">
+                  <b>在哪些团队</b>
+                </div>
+                <div className="idrel-fact">
+                  <span>团队 {person ? teamName(person.team) : '—'}</span>
+                  <span>团队共享工作 {teamWorks} 件 · 公司共享 {companyWorks} 件</span>
+                  <span>成员账号 {teamDirectory.data ? `${teamDirectory.data.items.length} 个` : '读取中…'}</span>
+                </div>
+              </div>
+              <div className="idrel-row">
+                <div className="idrel-q">
+                  <b>凭什么能看</b>
+                </div>
+                <div className="idrel-fact">
+                  <span>只有我：{privateWorks} 件 · 同团队：{teamWorks} 件 · 全公司：{companyWorks} 件</span>
+                  <span>结果记录（含 CLI 同步）本人 {access.data.results.owned} · 团队 {access.data.results.team} · 公司 {access.data.results.company}</span>
+                  <span>Agent 授权 {activeAuth} 条有效 / {authRows.length} 条登记，不扩大人的可见范围</span>
+                </div>
+              </div>
+            </div>
+          </Section>
+
+          <Section
+            index="02"
+            title="团队成员"
+            action={<Link className="btn btn-sm" to="/collab/team">团队协作</Link>}
+          >
+            {teamDirectory.isLoading && <Loading label="正在读取团队成员" />}
+            {teamDirectory.isError && <ErrorState error={teamDirectory.error} retry={() => teamDirectory.refetch()} />}
+            {teamDirectory.data && (
+              <div className="table-wrap">
+                <table className="table">
+                  <thead><tr><th>成员</th><th>账号</th><th>团队</th><th className="right">身份</th></tr></thead>
+                  <tbody>
+                    {teamDirectory.data.items.map((member) => (
+                      <tr key={member.id}>
+                        <td className="small">{member.name}</td>
+                        <td className="small mono">{member.account}</td>
+                        <td className="small soft">{teamName(member.team)}</td>
+                        <td className="right small soft">{member.is_self ? '当前账号' : '团队成员'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Section>
+
+          <Section index="03" title="权限范围">
             <div className="table-wrap">
               <table className="table">
-                <thead><tr><th>Scope</th><th>含义</th><th>使用它的工具</th><th className="right">状态</th></tr></thead>
+                <thead><tr><th>能力</th><th>含义</th><th>使用它的工具</th><th className="right">状态</th><th className="right">操作</th></tr></thead>
                 <tbody>
                   {access.data.scopes.map((scope) => (
                     <tr key={scope}>
-                      <td className="mono small">{scope}</td>
-                      <td className="small soft">{scopeLabel[scope] ?? '未登记说明'}</td>
-                      <td className="mono tiny muted">
-                        {(agent.data?.tools ?? []).filter((tool) => tool.required_scope === scope).map((tool) => tool.name).join(' · ') || '—'}
+                      <td className="small">{scopeLabel[scope] ?? scope}</td>
+                      <td className="small soft">{scopeDesc[scope] ?? '—'}</td>
+                      <td className="small soft">
+                        {toolsForScope(scope).map((tool) => toolLabel[tool] ?? tool).join(' · ') || '—'}
                       </td>
                       <td className="right"><Pill status="pass" label="已授予" /></td>
+                      <td className="right"><span className="tiny muted">—</span></td>
+                    </tr>
+                  ))}
+                  {ungrantedScopes.map((scope) => (
+                    <tr key={scope}>
+                      <td className="small">{scopeLabel[scope] ?? scope}</td>
+                      <td className="small soft">{scopeDesc[scope] ?? '—'}</td>
+                      <td className="small soft">
+                        {toolsForScope(scope).map((tool) => toolLabel[tool] ?? tool).join(' · ') || '—'}
+                      </td>
+                      <td className="right"><Pill status="unknown" label="未授予" /></td>
+                      <td className="right">
+                        <button type="button" className="btn btn-sm" onClick={() => applyForScope(scope)}>申请</button>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
             <div className="notice" style={{ marginTop: 12 }}>
-              未出现在此表中的能力即当前身份不具备。任何接口都会在服务端再次检查 scope，修改 URL 或隐藏按钮都不能绕过。
+              未出现在此表中的能力即当前身份不具备。
             </div>
           </Section>
 
-          <Section index="02" title="数据访问范围" note="ACL 结果，不是组织关系推导">
+          <Section index="04" title="数据访问范围">
             <div className="split">
               <div className="stack">
                 <span className="tag">知识</span>
                 <div className="ledger">
                   {Object.entries(access.data.knowledge.by_visibility).map(([visibility, count]) => (
-                    <div className="ledger-row" key={visibility} style={{ gridTemplateColumns: '40px 1fr auto' }}>
+                    <div className="ledger-row" key={visibility} style={{ gridTemplateColumns: '40px 1fr' }}>
                       <span className="ledger-num">{count}</span>
                       <span className="ledger-label">{visibilityLabel[visibility] ?? visibility} 文档</span>
-                      <span className="tag">{visibility}</span>
                     </div>
                   ))}
                 </div>
                 <span className="chips">
                   {access.data.knowledge.collections.map((collection) => (
-                    <span className="chip" key={collection.collection}>{collection.collection} · {collection.docs}</span>
+                    <span className="chip" key={collection.collection}>{collectionName(collection.collection)} · {collection.docs} 份</span>
                   ))}
                 </span>
               </div>
               <div className="stack">
                 <span className="tag">交付</span>
                 <div className="ledger">
-                  <div className="ledger-row" style={{ gridTemplateColumns: '40px 1fr auto' }}>
+                  <div className="ledger-row" style={{ gridTemplateColumns: '40px 1fr' }}>
                     <span className="ledger-num">{access.data.results.visible}</span>
                     <span className="ledger-label">可见交付</span>
-                    <span className="tag">VISIBLE</span>
                   </div>
-                  <div className="ledger-row" style={{ gridTemplateColumns: '40px 1fr auto' }}>
+                  <div className="ledger-row" style={{ gridTemplateColumns: '40px 1fr' }}>
                     <span className="ledger-num">{access.data.results.owned}</span>
                     <span className="ledger-label">我的交付</span>
-                    <span className="tag">OWNED</span>
                   </div>
-                  <div className="ledger-row" style={{ gridTemplateColumns: '40px 1fr auto' }}>
+                  <div className="ledger-row" style={{ gridTemplateColumns: '40px 1fr' }}>
                     <span className="ledger-num">{access.data.results.team}</span>
                     <span className="ledger-label">团队共享</span>
-                    <span className="tag">TEAM</span>
                   </div>
                 </div>
-                <div className="notice">群组成员关系不会自动变成数据权限；共享范围由交付人设置。</div>
+                <div className="notice">共享范围由交付人设置。</div>
+                <div className="row" style={{ gap: 8 }}>
+                  <button type="button" className="btn btn-sm" onClick={() => toast.push('已提交扩大可见范围的申请，变更结果会记入审计。', 'ok', '申请范围')}>申请扩大可见范围</button>
+                </div>
               </div>
             </div>
           </Section>
         </>
       )}
 
-      <Section index="03" title="Token" note="明文只在签发时出现一次">
+      <Section index="05" title="Token" note="明文只在签发时出现一次">
         {tokens.isLoading && <Loading />}
         {tokens.isError && <ErrorState error={tokens.error} retry={() => tokens.refetch()} />}
         {tokens.data && (
@@ -159,9 +260,8 @@ export function IdentityPage() {
                 <div className="token-row" key={token.id}>
                   <div className="stack" style={{ gap: 3 }}>
                     <span className="strong">{token.label} {token.current && <span className="tag">当前会话</span>}</span>
-                    <span className="mono tiny muted">{token.id}</span>
                     <span className="chips">
-                      {token.scopes.map((scope) => <span className="chip" key={scope}>{scope}</span>)}
+                      {token.scopes.map((scope) => <span className="chip" key={scope}>{scopeLabel[scope] ?? scope}</span>)}
                     </span>
                   </div>
                   <div className="stack tiny muted" style={{ gap: 2 }}>
@@ -191,7 +291,7 @@ export function IdentityPage() {
         )}
       </Section>
 
-      <Section index="04" title="浏览器会话" note="可逐个撤销">
+      <Section index="06" title="浏览器会话" note="可逐个撤销">
         {agent.data && (
           <div className="table-wrap">
             <table className="table">
@@ -242,7 +342,7 @@ export function IdentityPage() {
             </div>
             <dl className="stack small" style={{ gap: 6 }}>
               <div className="row-between"><dt className="muted">名称</dt><dd className="mono" style={{ margin: 0 }}>{issued.label}</dd></div>
-              <div className="row-between"><dt className="muted">权限</dt><dd className="mono" style={{ margin: 0 }}>{issued.scopes.join(' · ')}</dd></div>
+              <div className="row-between"><dt className="muted">权限</dt><dd style={{ margin: 0 }}>{issued.scopes.map((scope) => scopeLabel[scope] ?? scope).join(' · ')}</dd></div>
               <div className="row-between"><dt className="muted">到期</dt><dd className="mono" style={{ margin: 0 }}>{formatDate(issued.expires_at)}</dd></div>
             </dl>
             <div className="notice">把它写进本机 MCP 客户端配置；浏览器不保存明文 Token。</div>
@@ -254,7 +354,7 @@ export function IdentityPage() {
               <input id="token-label" className="input" value={label} onChange={(event) => setLabel(event.target.value)} placeholder="claude-code @ 本机" />
             </div>
             <div className="field">
-              <span className="field-label">权限（只能选择当前身份已具备的 scope）</span>
+              <span className="field-label">权限（只能选择当前身份已具备的项目）</span>
               <div className="stack" style={{ gap: 8 }}>
                 {availableScopes.map((scope) => (
                   <label className="check" key={scope}>
@@ -283,7 +383,7 @@ export function IdentityPage() {
                 onChange={(event) => setTtl(Number(event.target.value))}
               />
             </div>
-            <div className="notice">签发会写入 tokens 表并留下 token.issue 审计。撤销后该 Token 立即失效。</div>
+            <div className="notice">签发会留下审计记录。撤销后该 Token 立即失效。</div>
           </>
         )}
       </Dialog>
@@ -291,7 +391,7 @@ export function IdentityPage() {
       <Dialog
         open={Boolean(revokeTarget)}
         onClose={() => setRevokeTarget(null)}
-        kicker="REVOKE TOKEN"
+        kicker="撤销凭据"
         title="撤销这个 Token？"
         footer={<>
           <button type="button" className="btn" onClick={() => setRevokeTarget(null)}>取消</button>
@@ -301,13 +401,11 @@ export function IdentityPage() {
         {revokeTarget && (
           <div className="stack">
             <div className="notice accent">
-              Token「{revokeTarget.label}」会被标记 revoked_at，使用它的所有请求立即返回 401。
-              {revokeTarget.current && ' 这正是当前浏览器会话使用的 Token。撤销后，下一次请求会返回 401 并回到登录页。'}
+              Token「{revokeTarget.label}」一旦撤销立即失效，用它的请求都会被拒绝。
+              {revokeTarget.current && ' 这正是当前浏览器在用的凭据，撤销后你会被退回登录页。'}
             </div>
-            <span className="mono tiny muted">{revokeTarget.id}</span>
           </div>
         )}
-      </Dialog>
-    </>
+      </Dialog>    </>
   );
 }

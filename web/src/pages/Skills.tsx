@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { PageHead, Section, Loading, ErrorState, Empty } from '../components/ui';
-import { HubTabs } from '../components/HubTabs';
 import { Drawer } from '../components/overlays';
 import { Markdown } from '../components/markdown';
 import { useSkillContent, useSkills } from '../lib/queries';
@@ -16,18 +15,12 @@ export function Skills() {
       <PageHead
         crumb={[{ label: 'System 8' }, { label: '02 能力中台' }, { label: '技能' }]}
         title="技能"
-        lede="技能是能力包里的 SKILL.md，正文由云端下发。这里展示技能目录与全文；执行发生在你自己的 Agent，不在云端。"
-        meta={[
-          { label: '接口', value: 'GET /api/v1/skills' },
-          { label: '条目', value: skills.data ? `${skills.data.total} 项` : '—' },
-        ]}
-      />
-      <div style={{ paddingTop: 18 }}><HubTabs current="skills" /></div>
+        lede="能力包里的技能说明；执行在你的 Agent 里。"      />
 
-      <Section index="01" title="技能目录" note="按能力包归属">
+      <Section index="01" title="技能目录">
         {skills.isLoading && <Loading />}
         {skills.isError && <ErrorState error={skills.error} retry={() => skills.refetch()} />}
-        {skills.data && skills.data.items.length === 0 && <Empty title="没有可见技能" body="当前身份没有可读取的能力包，或能力包内没有技能条目。" />}
+        {skills.data && skills.data.items.length === 0 && <Empty title="没有可见技能" />}
         {skills.data && skills.data.items.length > 0 && (
           <div className="table-wrap">
             <table className="table">
@@ -54,13 +47,6 @@ export function Skills() {
             </table>
           </div>
         )}
-      </Section>
-
-      <Section index="02" title="执行边界" note="云端不接管你的电脑">
-        <div className="notice">
-          skill_get 只返回正文。技能的安装、运行与结果由你本地的 Agent 与 Runtime 决定；
-          云端不能用这里的页面远程执行你电脑上的操作。
-        </div>
       </Section>
 
       <Drawer open={Boolean(selected)} onClose={() => setSelected(null)} kicker={selected ? `SKILL · ${selected.pack}` : ''} title={content.data?.title ?? selected?.name ?? ''}>

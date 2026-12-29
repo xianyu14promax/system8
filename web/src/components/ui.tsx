@@ -10,37 +10,42 @@ export function PageHead({
   meta,
   actions,
 }: {
-  crumb: Array<{ label: string; to?: string }>;
+  crumb?: Array<{ label: string; to?: string }>;
   title: string;
   lede?: ReactNode;
   meta?: Array<{ label: string; value: ReactNode }>;
   actions?: ReactNode;
 }) {
+  // 页头不再渲染自述式 lede：页面里的信息应放进 meta、字段栅格或对象本身。
+  // lede 入参仅为兼容旧调用点保留。
+  void lede;
+  // 顶栏已经显示「分区 / 当前页」，页头再放一遍面包屑属于重复；crumb 入参仅为兼容旧调用点保留。
+  void crumb;
+  // 页头只放用户能用的信息：接口路径、请求方法这类实现细节不出现在界面上。
+  const visibleMeta = (meta ?? []).filter((item) => {
+    if (item.label === '接口' || item.label === '端点' || item.label === 'API') return false;
+    return !/^(GET|POST|PUT|PATCH|DELETE)\s+\/api\//i.test(String(item.value ?? ''));
+  });
   return (
     <header className="page-head">
-      <div>
-        <nav className="crumb" aria-label="面包屑">
-          {crumb.map((item, index) => (
-            <span key={`${item.label}-${index}`} className="row" style={{ gap: 8 }}>
-              {index > 0 && <span className="sep">/</span>}
-              {item.to ? <Link to={item.to}>{item.label}</Link> : <span>{item.label}</span>}
-            </span>
-          ))}
-        </nav>
+      <div className="page-head-main">
         <h1 className="display page-title">{title}</h1>
-        {lede && <div className="lede">{lede}</div>}
-        {actions && <div className="row wrap" style={{ marginTop: 18 }}>{actions}</div>}
       </div>
-      {meta && meta.length > 0 && (
-        <dl className="head-meta">
-          {meta.map((item) => (
-            <div className="meta-row" key={item.label}>
-              <dt>{item.label}</dt>
-              <dd>{item.value}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
+      {visibleMeta.length > 0 || actions ? (
+        <div className="head-meta">
+          {actions && <div className="head-actions">{actions}</div>}
+          {visibleMeta.length > 0 && (
+            <dl className="meta-grid">
+              {visibleMeta.map((item) => (
+                <div className="meta-cell" key={item.label}>
+                  <dt>{item.label}</dt>
+                  <dd>{item.value}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
+        </div>
+      ) : null}
     </header>
   );
 }
@@ -50,16 +55,18 @@ export function Section({
   title,
   note,
   action,
+  className,
   children,
 }: {
   index: string;
   title: string;
   note?: ReactNode;
   action?: ReactNode;
+  className?: string;
   children: ReactNode;
 }) {
   return (
-    <section className="section">
+    <section className={`section${className ? ` ${className}` : ''}`}>
       <div className="section-head">
         <span className="section-index">{index}</span>
         <h2 className="section-title">{title}</h2>
@@ -68,6 +75,21 @@ export function Section({
       </div>
       {children}
     </section>
+  );
+}
+
+export type DotTone = 'running' | 'hold' | 'idle' | 'done' | 'fail';
+
+/** 6px 状态点；running 呼吸，done 显示灰勾。 */
+export function StatusDot({ tone, label, elapsed }: { tone: DotTone; label?: ReactNode; elapsed?: string }) {
+  return (
+    <span className={`sdot-wrap sdot-wrap-${tone}`}>
+      {tone === 'done'
+        ? <span className="sdot-done" aria-hidden="true">✓</span>
+        : <span className={`sdot sdot-${tone}`} aria-hidden="true" />}
+      {label ? <span className="sdot-label">{label}</span> : null}
+      {elapsed ? <span className="sdot-elapsed">{elapsed}</span> : null}
+    </span>
   );
 }
 

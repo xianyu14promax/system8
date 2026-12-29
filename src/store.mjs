@@ -3,7 +3,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { DB_PATH, RESULTS_DIR } from './paths.mjs';
 import { sha256 } from './auth.mjs';
-import { normalizeFileName, normalizeRunId, resolveRunDir, resolveWithin } from './safe-paths.mjs';
+import { normalizeFileName, normalizeRunId, resolveArtifactPath, resolveRunDir, resolveWithin } from './safe-paths.mjs';
 
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
 fs.mkdirSync(RESULTS_DIR, { recursive: true });
@@ -89,7 +89,152 @@ db.exec(`
     detail TEXT,
     created_at TEXT NOT NULL
   );
+
+  -- P3 能力中心：版本快照、本地安装回报、验证记录、更新决定、反馈。
+  CREATE TABLE IF NOT EXISTS capability_versions (
+    capability_key TEXT NOT NULL,
+    version TEXT NOT NULL,
+    manifest_json TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    status TEXT NOT NULL,
+    category TEXT NOT NULL,
+    publisher TEXT NOT NULL,
+    visibility TEXT NOT NULL,
+    team TEXT,
+    published_at TEXT,
+    release_notes TEXT NOT NULL DEFAULT '',
+    dependencies_json TEXT NOT NULL DEFAULT '[]',
+    runtime_json TEXT NOT NULL DEFAULT '[]',
+    permissions_json TEXT NOT NULL DEFAULT '[]',
+    verification_json TEXT NOT NULL DEFAULT '[]',
+    inputs_json TEXT NOT NULL DEFAULT '[]',
+    outputs_json TEXT NOT NULL DEFAULT '[]',
+    content_conflict INTEGER NOT NULL DEFAULT 0,
+    published_by TEXT,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (capability_key, version)
+  );
+  CREATE INDEX IF NOT EXISTS idx_capability_versions_key ON capability_versions(capability_key);
+
+  CREATE TABLE IF NOT EXISTS capability_installations (
+    id TEXT PRIMARY KEY,
+    person_id TEXT NOT NULL,
+    capability_key TEXT NOT NULL,
+    version TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    runtime TEXT NOT NULL,
+    runtime_version TEXT NOT NULL DEFAULT '',
+    environment_id TEXT NOT NULL DEFAULT '',
+    installation_status TEXT NOT NULL,
+    reported_by_agent INTEGER NOT NULL DEFAULT 1,
+    evidence_json TEXT NOT NULL DEFAULT '{}',
+    installed_at TEXT NOT NULL,
+    last_reported_at TEXT NOT NULL
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_cap_install_unique
+    ON capability_installations(person_id, capability_key, version, agent_id);
+
+  CREATE TABLE IF NOT EXISTS capability_verifications (
+    id TEXT PRIMARY KEY,
+    person_id TEXT NOT NULL,
+    capability_key TEXT NOT NULL,
+    version TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    runtime TEXT NOT NULL,
+    runtime_version TEXT NOT NULL DEFAULT '',
+    verification_type TEXT NOT NULL,
+    status TEXT NOT NULL,
+    failure_reason TEXT NOT NULL DEFAULT '',
+    evidence_json TEXT NOT NULL DEFAULT '{}',
+    evidence_source TEXT NOT NULL DEFAULT '',
+    executed_at TEXT NOT NULL,
+    reported_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_cap_verifications_key ON capability_verifications(capability_key, version);
+
+  CREATE TABLE IF NOT EXISTS capability_feedback (
+    id TEXT PRIMARY KEY,
+    person_id TEXT NOT NULL,
+    capability_key TEXT NOT NULL,
+    version TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    rating INTEGER,
+    message TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'submitted',
+    response_note TEXT NOT NULL DEFAULT '',
+    responded_by TEXT,
+    responded_at TEXT,
+    updated_at TEXT,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS capability_updates (
+    id TEXT PRIMARY KEY,
+    person_id TEXT NOT NULL,
+    capability_key TEXT NOT NULL,
+    from_version TEXT NOT NULL,
+    to_version TEXT NOT NULL,
+    decision TEXT NOT NULL,
+    status TEXT NOT NULL,
+    diff_json TEXT NOT NULL DEFAULT '{}',
+    permission_changes_json TEXT NOT NULL DEFAULT '[]',
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    decided_at TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_cap_updates_person ON capability_updates(person_id, capability_key);
+
+  -- P3.1 发布者：草稿、草稿文件、能力生命周期、发布事件。
+  CREATE TABLE IF NOT EXISTS capability_drafts (
+    id TEXT PRIMARY KEY,
+    capability_key TEXT NOT NULL,
+    version TEXT NOT NULL,
+    manifest_json TEXT NOT NULL,
+    files_count INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'draft',
+    note TEXT NOT NULL DEFAULT '',
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    published_at TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_cap_drafts_key ON capability_drafts(capability_key, status);
+
+  CREATE TABLE IF NOT EXISTS capability_draft_files (
+    draft_id TEXT NOT NULL,
+    path TEXT NOT NULL,
+    content TEXT NOT NULL,
+    PRIMARY KEY (draft_id, path)
+  );
+
+  CREATE TABLE IF NOT EXISTS capability_lifecycle (
+    capability_key TEXT PRIMARY KEY,
+    state TEXT NOT NULL,
+    reason TEXT NOT NULL DEFAULT '',
+    updated_by TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS capability_events (
+    id TEXT PRIMARY KEY,
+    capability_key TEXT NOT NULL,
+    version TEXT,
+    action TEXT NOT NULL,
+    actor_id TEXT NOT NULL,
+    detail_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_cap_events_key ON capability_events(capability_key, created_at);
 `);
+
+// 幂等迁移：memory 表补来源对象 / 产生 Agent / 创建时间三列。
+// 只判断列是否存在后 ALTER TABLE ADD COLUMN，不 DROP、不重建表，既有 4 列语义不动。
+{
+  const memoryColumns = db.prepare('PRAGMA table_info(memory)').all().map((col) => col.name);
+  if (!memoryColumns.includes('source_ref')) db.exec('ALTER TABLE memory ADD COLUMN source_ref TEXT');
+  if (!memoryColumns.includes('agent_id')) db.exec('ALTER TABLE memory ADD COLUMN agent_id TEXT');
+  if (!memoryColumns.includes('created_at')) db.exec('ALTER TABLE memory ADD COLUMN created_at TEXT');
+}
 
 export function getDb() {
   return db;
@@ -97,24 +242,32 @@ export function getDb() {
 
 
 export function memoryRead(personId, key) {
+  const columns = 'key, value, updated_at, source_ref, agent_id, created_at';
   if (key) {
     return db.prepare(
-      'SELECT key, value, updated_at FROM memory WHERE person_id = ? AND key = ?',
+      `SELECT ${columns} FROM memory WHERE person_id = ? AND key = ?`,
     ).get(personId, key) ?? null;
   }
   return db.prepare(
-    'SELECT key, value, updated_at FROM memory WHERE person_id = ? ORDER BY key',
+    `SELECT ${columns} FROM memory WHERE person_id = ? ORDER BY key`,
   ).all(personId);
 }
 
-export function memoryWrite(personId, key, value) {
+export function memoryWrite(personId, key, value, sourceRef = null, agentId = null) {
   const now = new Date().toISOString();
+  const existing = db.prepare('SELECT created_at FROM memory WHERE person_id = ? AND key = ?').get(personId, key);
+  const createdAt = existing?.created_at ?? now;
   db.prepare(`
-    INSERT INTO memory(person_id, key, value, updated_at)
-    VALUES (?, ?, ?, ?)
-    ON CONFLICT(person_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
-  `).run(personId, key, value, now);
-  return { key, updated_at: now };
+    INSERT INTO memory(person_id, key, value, updated_at, source_ref, agent_id, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(person_id, key) DO UPDATE SET
+      value = excluded.value,
+      updated_at = excluded.updated_at,
+      source_ref = excluded.source_ref,
+      agent_id = excluded.agent_id,
+      created_at = excluded.created_at
+  `).run(personId, key, value, now, sourceRef, agentId, createdAt);
+  return { key, updated_at: now, source_ref: sourceRef, agent_id: agentId, created_at: createdAt };
 }
 
 function safeName(value) {
@@ -171,6 +324,9 @@ export function syncResult(person, input) {
     acceptance: input.acceptance ?? { status: 'not_run', checklist: [] },
     visibility,
     notes: input.notes ?? '',
+    workspace_id: input.workspace_id ?? null,
+    workspace_title: input.workspace_title ?? '',
+    origin: input.origin ?? 'agent',
     finished_at: input.finished_at ?? new Date().toISOString(),
   };
 
@@ -336,6 +492,9 @@ function projectSummary(row) {
     acceptance: payload.acceptance ?? null,
     artifact_count: Array.isArray(payload.artifacts) ? payload.artifacts.length : 0,
     has_manifest: Boolean(payload.manifest_sha256),
+    workspace_id: payload.workspace_id ?? null,
+    workspace_title: payload.workspace_title ?? '',
+    origin: payload.origin ?? 'agent',
     version: resultVersion(payload),
     artifact_manifest_sha256: artifactManifestSha256(payload),
   };
@@ -385,6 +544,22 @@ export function getResult(reader, id) {
   };
 }
 
+/**
+ * 读取一条 result 中某个文本产物的真实落盘内容。只允许 result 的 owner
+ * 通过 resolveArtifactPath 解析到 data/results 目录内部；调用方负责 ACL。
+ */
+export function readResultArtifactText(result, index) {
+  const artifact = result?.payload?.artifacts?.[index];
+  if (!artifact || !artifact.path || artifact.kind !== 'text') return null;
+  try {
+    const abs = resolveArtifactPath(result.person_id, result.run_id, artifact.path);
+    if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) return null;
+    return fs.readFileSync(abs, 'utf8');
+  } catch {
+    return null;
+  }
+}
+
 export function resultStats(reader) {
   const rows = db.prepare('SELECT id, person_id, visibility, payload, created_at FROM results').all()
     .filter((row) => visibleTo(reader, row));
@@ -408,7 +583,7 @@ export function resultStats(reader) {
     else if (status === 'fail') stats.acceptance_fail += 1;
     else stats.acceptance_not_run += 1;
     const at = payload.finished_at || row.created_at || '';
-    if (at > stats.last_sync_at) stats.last_sync_at = at;
+    if ((payload.origin ?? 'agent') !== 'workspace' && at > stats.last_sync_at) stats.last_sync_at = at;
   }
   return stats;
 }
@@ -419,6 +594,7 @@ export function distinctAgents(reader) {
   const map = new Map();
   for (const row of rows) {
     const payload = parsePayload(row);
+    if ((payload.origin ?? 'agent') === 'workspace') continue;
     const agent = String(payload.agent ?? '').trim();
     if (!agent) continue;
     const entry = map.get(agent) ?? { agent, runs: 0, last_at: '', packs: new Set() };

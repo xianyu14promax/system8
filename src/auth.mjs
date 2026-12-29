@@ -15,3 +15,24 @@ export function loadPeople() {
     scopes: Array.isArray(row.scopes) ? row.scopes : [],
   }));
 }
+
+/** 账号密码使用 scrypt 单向校验；people.json 只保存 salt 与 hash。 */
+export function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const digest = crypto.scryptSync(String(password), Buffer.from(salt, 'hex'), 32).toString('hex');
+  return `scrypt$${salt}$${digest}`;
+}
+
+export function verifyPassword(person, password) {
+  const stored = String(person?.password_hash ?? '');
+  if (!stored || !password) return false;
+  const [algorithm, salt, digest] = stored.split('$');
+  if (algorithm !== 'scrypt' || !salt || !digest) return false;
+  try {
+    const expected = Buffer.from(digest, 'hex');
+    const actual = crypto.scryptSync(String(password), Buffer.from(salt, 'hex'), expected.length);
+    return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
+  } catch {
+    return false;
+  }
+}

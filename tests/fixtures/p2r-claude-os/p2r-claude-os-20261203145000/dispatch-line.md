@@ -1,0 +1,1 @@
+待收｜p2r-claude-os-20261203145000｜P2-R OS隔离后 Claude Code 真实回归 v2：用 solo-to-team 写一条待收登记｜Alice / Claude Code｜Alice｜2026-12-03 14:55｜Alice｜data/results/alice/p2r-claude-os-20261203145000/dispatch-line.md｜文件存在、单行、9 栏齐全、sha256 可复算

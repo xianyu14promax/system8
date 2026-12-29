@@ -1,0 +1,250 @@
+/* 我的工作 /work：卡片网格入口。
+   一张卡片 = 一件能点进去的工作；门牌上只有封面、名字、谁建的、什么时候动过。
+   其余（成员、状态、验收）进门后在工作面里看。 */
+
+.wlc {
+  padding-top: 4px;
+}
+
+.wlc-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 22px;
+}
+
+.wlc-head-main {
+  min-width: 0;
+}
+
+.wlc-title {
+  margin: 0;
+  font-size: 26px;
+  line-height: 1.25;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--app-text, #1c2733);
+}
+
+.wlc-sub {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  color: var(--app-text-3, #8a97a5);
+}
+
+.wlc-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+}
+
+.wlc-q {
+  width: 200px;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--app-border, #dfe5ec);
+  border-radius: 8px;
+  background: #fff;
+  font-size: 13px;
+  color: var(--app-text, #1c2733);
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.wlc-q::placeholder {
+  color: var(--app-text-3, #9aa6b4);
+}
+
+.wlc-q:focus {
+  border-color: var(--app-brand, #2f5fd0);
+  box-shadow: 0 0 0 3px rgba(47, 95, 208, 0.1);
+}
+
+.wlc-new {
+  display: inline-flex;
+  align-items: center;
+  height: 34px;
+  padding: 0 16px;
+  border-radius: 8px;
+  background: var(--app-brand, #2f5fd0);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: filter 0.15s ease;
+}
+
+.wlc-new:hover {
+  filter: brightness(1.06);
+  color: #fff;
+}
+
+.wlc-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 22px 20px;
+}
+
+.wlc-card {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--app-border, #e3e8ee);
+  border-radius: 14px;
+  background: #fff;
+  overflow: hidden;
+  text-decoration: none;
+  color: inherit;
+  box-shadow: 0 1px 2px rgba(20, 30, 50, 0.04);
+  transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+}
+
+.wlc-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--app-border-strong, #c9d2dd);
+  box-shadow: 0 10px 24px rgba(20, 30, 50, 0.1);
+}
+
+.wlc-card:focus-visible {
+  outline: 2px solid var(--app-brand, #2f5fd0);
+  outline-offset: 2px;
+}
+
+/* 卡片顶部：中性白底信息条 —— 状态 + 可见范围，不再用渐变封面占位 */
+.wlc-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 16px 0;
+}
+
+.wlc-status {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: #eef2f6;
+  color: var(--app-text-2, #4a5868);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.wlc-status--active,
+.wlc-status--ready {
+  background: var(--app-brand-weak, #eaf1fb);
+  color: var(--app-brand, #2b5c9e);
+}
+
+.wlc-status--submitted { background: #e9f4ee; color: #22794f; }
+.wlc-status--paused { background: #fbf1e2; color: #8a6415; }
+.wlc-status--draft,
+.wlc-status--closed,
+.wlc-status--archived { background: #f1f4f7; color: var(--app-text-3, #6f7f8f); }
+
+.wlc-vis {
+  font-size: 12px;
+  color: var(--app-text-3, #8a97a5);
+  white-space: nowrap;
+}
+
+.wlc-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1 1 auto;
+  padding: 8px 16px 14px;
+}
+
+.wlc-card-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  min-height: 42px;
+  font-size: 14.5px;
+  font-weight: 620;
+  line-height: 1.45;
+  color: var(--app-text, #1c2733);
+}
+
+.wlc-card-goal {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  min-height: 36px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--app-text-3, #8a97a5);
+}
+
+.wlc-card-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.wlc-progress-track {
+  flex: 1 1 auto;
+  height: 4px;
+  border-radius: 2px;
+  background: #edf1f5;
+  overflow: hidden;
+}
+
+.wlc-progress-track i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--app-brand, #2f5fd0);
+}
+
+.wlc-progress-text {
+  flex: 0 0 auto;
+  font-size: 12px;
+  color: var(--app-text-3, #8a97a5);
+  font-variant-numeric: tabular-nums;
+}
+
+.wlc-card-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding-top: 4px;
+  font-size: 12px;
+  color: var(--app-text-3, #8a97a5);
+}
+
+.wlc-card-metric {
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.wlc-card-owner {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wlc-card-time {
+  margin-left: auto;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+@media (max-width: 1180px) {
+  .wlc-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (max-width: 880px) {
+  .wlc-head { flex-direction: column; align-items: stretch; }
+  .wlc-head-actions { justify-content: flex-end; }
+  .wlc-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

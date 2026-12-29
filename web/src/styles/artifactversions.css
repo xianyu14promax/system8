@@ -1,0 +1,298 @@
+/* 屏二 · 产物版本（/work/:id/artifacts/:artifactId）
+   根节点 .av；本文件内类名一律 av-*。颜色只取 app.css 的 --app-* 令牌。 */
+
+.av {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 20px;
+  align-items: start;
+  padding: 0 20px 24px 24px;
+}
+
+.av-state {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 24px 0;
+}
+
+/* ---- 页头 ---- */
+
+.av-head {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--app-border-subtle);
+}
+
+.av-head-main { min-width: 0; }
+
+.av-back {
+  display: inline-block;
+  margin-bottom: 8px;
+  font-size: 12px;
+  color: var(--app-text-2);
+}
+
+.av-back:hover { color: var(--app-brand); }
+
+.av-title-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.av-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--app-text);
+}
+
+.av-artifact-id {
+  font-size: 11.5px;
+  color: var(--app-text-3);
+}
+
+.av-sub {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--app-text-2);
+}
+
+.av-head-meta {
+  display: flex;
+  gap: 22px;
+  flex-wrap: wrap;
+  padding-top: 2px;
+}
+
+.av-meta { min-width: 0; }
+
+.av-meta dt {
+  margin: 0 0 3px;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--app-text-3);
+}
+
+.av-meta dd {
+  margin: 0;
+  max-width: 220px;
+  font-size: 13px;
+  color: var(--app-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.av-meta dd a { color: var(--app-brand); }
+
+/* ---- 第一层：大数字 + 进度 ---- */
+
+.av-main {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.av-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.av-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--app-text-2);
+}
+
+/* ---- 第二层：版本表 ---- */
+
+.av-block { min-width: 0; }
+
+/* ---- 第三层：来源 / 结果并排 ---- */
+
+.av-split {
+  display: grid;
+  grid-template-columns: minmax(0, 280px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.av-pane {
+  min-width: 0;
+  border: 1px solid var(--app-border-subtle);
+  border-radius: var(--app-radius-md);
+  padding: 14px;
+  background: var(--app-surface);
+}
+
+.av-pane-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.av-pane-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--app-text);
+}
+
+.av-pane--source .av-pane-title { margin-bottom: 10px; }
+.av-pane--source .av-pane-title--sub {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--app-border-subtle);
+}
+
+.av-pane-meta {
+  display: inline-flex;
+  gap: 10px;
+  font-size: 11.5px;
+  color: var(--app-text-3);
+}
+
+.av-preview { min-width: 0; }
+
+.av-pre {
+  margin: 0;
+  padding: 12px;
+  background: var(--app-surface-2);
+  border: 1px solid var(--app-border-subtle);
+  border-radius: var(--app-radius-sm);
+  font-family: var(--app-font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ---- 第四层：右栏证据 ---- */
+
+.av-aside {
+  min-width: 0;
+  display: grid;
+  gap: 14px;
+  align-content: start;
+}
+
+.av-aside .mono {
+  word-break: break-all;
+}
+
+.av-aside-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.av-compare {
+  border-top: 1px solid var(--app-border-subtle);
+  padding-top: 12px;
+}
+
+.av-compare .av-pane-title { margin-bottom: 10px; }
+
+.av-compare-select { width: 100%; }
+
+.av-compare-rows {
+  margin: 12px 0 0;
+  display: grid;
+  gap: 8px;
+}
+
+.av-compare-row {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 10px;
+  font-size: 12px;
+}
+
+.av-compare-row dt { margin: 0; color: var(--app-text-3); }
+
+.av-compare-row dd {
+  margin: 0;
+  color: var(--app-text);
+  overflow-wrap: anywhere;
+}
+
+.av-diff {
+  margin-top: 10px;
+  border-top: 1px solid var(--app-border-subtle);
+  padding-top: 8px;
+}
+
+.av-diff > summary {
+  cursor: pointer;
+  font-size: 11.5px;
+  color: var(--app-text-2);
+}
+
+.av-diff-body {
+  margin-top: 6px;
+  max-height: 220px;
+  overflow: auto;
+  border: 1px solid var(--app-border-subtle);
+  border-radius: var(--app-radius-sm);
+  background: var(--app-surface-2);
+}
+
+.av-diff-row {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  gap: 6px;
+  padding: 1px 6px;
+  font-family: var(--app-font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.av-diff-row.is-add { background: rgba(47, 125, 84, 0.08); }
+.av-diff-row.is-remove { background: rgba(181, 71, 63, 0.07); }
+.av-diff-sign { color: var(--app-text-3); }
+
+.av-evidence { margin-top: 14px; }
+
+/* ---- 窄屏退化为单列 ---- */
+
+@media (max-width: 960px) {
+  .av { grid-template-columns: minmax(0, 1fr); }
+  .av-head { flex-direction: column; }
+  .av-split { grid-template-columns: minmax(0, 1fr); }
+  .av-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* 正文编辑：在工作面里直接写完再提交，不用绕去协作画布 */
+.av-editor-wrap { display: flex; flex-direction: column; gap: 8px; }
+.av-editor {
+  width: 100%;
+  min-height: 280px;
+  resize: vertical;
+  padding: 10px 12px;
+  border: 1px solid var(--app-border, #dfe5ec);
+  border-radius: 5px;
+  background: #fff;
+  color: var(--app-text, #1c2733);
+  font: 13px/1.65 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.av-editor:focus { outline: 2px solid rgba(43, 92, 158, 0.25); outline-offset: 1px; border-color: var(--app-brand, #2b5c9e); }
+.av-editor-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.av-editor-hint { margin-right: auto; font-size: 11.5px; color: var(--app-text-3, #8592a3); }

@@ -1,6 +1,4 @@
-import { Link } from 'react-router-dom';
 import { PageHead, Section, Loading, ErrorState, Pill, CopyButton, Empty } from '../components/ui';
-import { HubTabs } from '../components/HubTabs';
 import { useAgent } from '../lib/queries';
 import { scopeLabel } from '../lib/format';
 
@@ -12,27 +10,20 @@ export function Tools() {
       <PageHead
         crumb={[{ label: 'System 8' }, { label: '02 能力中台' }, { label: '工具与 MCP' }]}
         title="工具与 MCP"
-        lede="云端暴露的工具清单与 MCP 接入参数。工具是否可调用取决于 Token 权限；页面展示的 granted 直接来自后端 scope 校验。"
-        meta={[
-          { label: '传输', value: agent.data?.endpoint.transport ?? '—' },
-          { label: '工具', value: agent.data ? `${agent.data.tools.length} 个` : '—' },
-        ]}
-      />
-      <div style={{ paddingTop: 18 }}><HubTabs current="tools" /></div>
+        lede="工具清单与 MCP 接入参数。"      />
 
       {agent.isLoading && <Section index="00" title="读取 MCP 配置"><Loading /></Section>}
       {agent.isError && <Section index="00" title="读取 MCP 配置"><ErrorState error={agent.error} retry={() => agent.refetch()} /></Section>}
 
       {agent.data && (
         <>
-          <Section index="01" title="MCP 接入" note="同一服务，两种入口">
+          <Section index="01" title="MCP 接入">
             <div className="split">
               <div className="endpoint">
                 <span className="tag">Endpoint</span>
                 <div className="endpoint-url">{agent.data.endpoint.url}</div>
                 <div className="row" style={{ marginTop: 8 }}>
                   <CopyButton value={agent.data.endpoint.url} label="复制地址" />
-                  <Link className="btn btn-sm" to="/agent">连接诊断</Link>
                 </div>
               </div>
               <dl className="stack small soft" style={{ gap: 8 }}>
@@ -49,7 +40,7 @@ export function Tools() {
 
           <Section index="02" title="工具清单" note={`${agent.data.tools.length} 个 · 权限实时核对`}>
             {agent.data.tools.length === 0 ? (
-              <Empty title="MCP 没有返回工具" body="当前服务注册表为空，或该身份没有可读取的工具；这不是加载失败。" />
+              <Empty title="MCP 没有返回工具" />
             ) : (
             <div className="table-wrap">
               <table className="table">
@@ -78,14 +69,14 @@ export function Tools() {
             )}
           </Section>
 
-          <Section index="03" title="当前身份权限" note="Token 级 scope">
+          <Section index="03" title="当前身份权限" note="Token 授权范围">
             <div className="chips">
               {agent.data.scopes.map((scope) => (
                 <span className="chip" key={scope} title={scopeLabel[scope]}>{scope}</span>
               ))}
             </div>
             <div className="notice" style={{ marginTop: 12 }}>
-              工具调用每次都会由 MCP 服务端重新校验 Token 的 scope 与状态；页面上的“可调用”只是预检，不是授权替代品。
+              工具调用每次都会由 MCP 服务端重新校验 Token 的授权范围与状态；页面上的“可调用”为预检结果。
             </div>
           </Section>
         </>

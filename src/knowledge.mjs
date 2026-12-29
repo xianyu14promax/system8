@@ -7,6 +7,32 @@ import { getDb } from './store.mjs';
 const VECTOR_MODEL = 'local-hash-trigram-v1';
 const VECTOR_DIM = 512;
 const RRF_K = 60;
+const DOC_STATES = new Set(['active', 'disabled', 'archived']);
+
+function initKnowledgeState() {
+  getDb().exec(`
+    CREATE TABLE IF NOT EXISTS kb_doc_state (
+      doc_id TEXT PRIMARY KEY,
+      state TEXT NOT NULL DEFAULT 'active',
+      updated_by TEXT,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS kb_chunk_recall (
+      chunk_id TEXT PRIMARY KEY,
+      recall_count INTEGER NOT NULL DEFAULT 0,
+      last_recalled_at TEXT
+    );
+  `);
+}
+
+function docStateMap() {
+  initKnowledgeState();
+  return new Map(
+    getDb().prepare('SELECT doc_id, state FROM kb_doc_state').all().map((row) => [row.doc_id, row.state]),
+  );
+}
+
+initKnowledgeState();
 
 function sha256(value) {
   return crypto.createHash('sha256').update(value).digest('hex');
@@ -173,13 +199,17 @@ export function syncKnowledgeIndex() {
   return { docs: docs.length, chunks: db.prepare('SELECT COUNT(*) AS n FROM kb_chunks').get().n };
 }
 
-function allowedDocs(person) {
+function allowedDocs(person, { includeInactive = false } = {}) {
   const rows = getDb().prepare(
     'SELECT id, source, title, visibility, team, owner, collection, content_hash, updated_at FROM kb_docs',
   ).all();
+  const states = docStateMap();
   const map = new Map();
   for (const row of rows) {
-    if (canReadKnowledge(person, row)) map.set(row.id, row);
+    if (!canReadKnowledge(person, row)) continue;
+    const state = states.get(row.id) ?? 'active';
+    if (!includeInactive && state !== 'active') continue;
+    map.set(row.id, { ...row, state });
   }
   return map;
 }
@@ -269,7 +299,10 @@ export function searchKnowledge(person, query, options = {}, legacyLimit) {
   const mode = opts.mode ?? 'hybrid';
   if (!['keyword', 'vector', 'hybrid'].includes(mode)) throw new Error('mode must be keyword, vector, or hybrid');
   const page = Math.max(Number(opts.page ?? 1), 1);
-  const pageSize = Math.min(Math.max(Number(opts.page_size ?? opts.limit ?? 6), 1), 20);
+  const requestedTopK = opts.top_k ?? opts.page_size ?? opts.limit ?? 6;
+  const pageSize = Math.min(Math.max(Number(requestedTopK), 1), 20);
+  const minScoreRaw = Number(opts.min_score ?? 0);
+  const minScore = Number.isFinite(minScoreRaw) ? Math.min(Math.max(minScoreRaw, 0), 1) : 0;
   const fetchLimit = Math.max(pageSize * 4, 20);
   const collection = opts.collection ?? '';
 
@@ -293,7 +326,11 @@ export function searchKnowledge(person, query, options = {}, legacyLimit) {
     lists.push(['vector', vectorHits(allowed, queryVector, fetchLimit, mode === 'vector' ? 0.08 : 0.25)]);
   }
 
-  const merged = rrfMerge(lists);
+  const ranked = rrfMerge(lists);
+  const maxRrf = ranked[0]?.score ?? 1;
+  const merged = minScore > 0
+    ? ranked.filter((row) => row.score / maxRrf >= minScore)
+    : ranked;
   const limited = [];
   const perDoc = new Map();
   for (const row of merged) {
@@ -308,11 +345,17 @@ export function searchKnowledge(person, query, options = {}, legacyLimit) {
   const total = limited.length;
   const paginated = limited.slice((page - 1) * pageSize, page * pageSize);
 
+  const setRecall = getDb().prepare(`
+    INSERT INTO kb_chunk_recall(chunk_id, recall_count, last_recalled_at) VALUES (?, 1, ?)
+    ON CONFLICT(chunk_id) DO UPDATE SET recall_count = recall_count + 1, last_recalled_at = excluded.last_recalled_at
+  `);
+  const recalledAt = new Date().toISOString();
   const items = paginated.map(({ chunkId, score, modes }) => {
     const chunk = getDb().prepare('SELECT id, doc_id, seq, heading, body FROM kb_chunks WHERE id = ?').get(chunkId);
     if (!chunk) return null;
     const doc = allowed.get(chunk.doc_id);
     if (!doc) return null;
+    setRecall.run(chunk.id, recalledAt);
     return {
       chunk_id: chunk.id,
       doc_id: doc.id,
@@ -323,7 +366,9 @@ export function searchKnowledge(person, query, options = {}, legacyLimit) {
       visibility: doc.visibility,
       version: doc.content_hash.slice(0, 12),
       snippet: chunk.body.length > 420 ? `${chunk.body.slice(0, 420)}…` : chunk.body,
-      score: Math.round(score * 1e6) / 1e6,
+      // score 归一化到 0..1，方便按最低相关度过滤；rrf_score 保留原始融合分。
+      score: Math.round((score / (maxRrf || 1)) * 1000) / 1000,
+      rrf_score: Math.round(score * 1e6) / 1e6,
       retrieval: modes,
     };
   }).filter(Boolean);
@@ -332,6 +377,8 @@ export function searchKnowledge(person, query, options = {}, legacyLimit) {
     query: q,
     mode,
     page,
+    top_k: pageSize,
+    min_score: minScore,
     page_size: pageSize,
     total,
     has_more: page * pageSize < total,
@@ -341,7 +388,13 @@ export function searchKnowledge(person, query, options = {}, legacyLimit) {
   };
 }
 
-function shapeDoc(row) {
+function shapeDoc(row, stateMap = null) {
+  const state = (stateMap ?? docStateMap()).get(row.id) ?? 'active';
+  const recallCount = Number(getDb().prepare(`
+    SELECT COALESCE(SUM(r.recall_count), 0) AS n
+    FROM kb_chunk_recall r JOIN kb_chunks c ON c.id = r.chunk_id
+    WHERE c.doc_id = ?
+  `).get(row.id)?.n ?? 0);
   return {
     doc_id: row.id,
     source: row.source,
@@ -352,17 +405,23 @@ function shapeDoc(row) {
     owner: row.owner,
     content_hash: row.content_hash,
     version: String(row.content_hash).slice(0, 12),
+    chunk_count: Number(getDb().prepare('SELECT COUNT(*) AS n FROM kb_chunks WHERE doc_id = ?').get(row.id)?.n ?? 0),
+    recall_count: recallCount,
+    state,
     updated_at: row.updated_at,
   };
 }
 
 export function listKnowledgeDocs(person, options = {}) {
   const collection = String(options.collection ?? '').trim();
+  const stateFilter = String(options.state ?? '').trim();
+  const states = docStateMap();
   const rows = getDb().prepare('SELECT * FROM kb_docs ORDER BY collection, title').all();
   return rows
     .filter((row) => canReadKnowledge(person, row))
     .filter((row) => !collection || row.collection === collection)
-    .map(shapeDoc);
+    .map((row) => shapeDoc(row, states))
+    .filter((doc) => !stateFilter || doc.state === stateFilter);
 }
 
 export function listKnowledgeCollections(person) {
@@ -389,12 +448,35 @@ export function getKnowledgeDoc(person, docId) {
   const row = getDb().prepare('SELECT * FROM kb_docs WHERE id = ?').get(String(docId));
   if (!row) return null;
   if (!canReadKnowledge(person, row)) return null;
-  const chunks = getDb().prepare(
-    'SELECT seq, heading, body FROM kb_chunks WHERE doc_id = ? ORDER BY seq',
-  ).all(row.id);
+  const chunks = getDb().prepare(`
+    SELECT c.seq, c.heading, c.body, COALESCE(r.recall_count, 0) AS recall_count
+    FROM kb_chunks c
+    LEFT JOIN kb_chunk_recall r ON r.chunk_id = c.id
+    WHERE c.doc_id = ?
+    ORDER BY c.seq
+  `).all(row.id);
   return {
     ...shapeDoc(row),
     body: chunks.map((chunk) => chunk.body).join('\n\n'),
-    chunks: chunks.map((chunk) => ({ seq: chunk.seq, heading: chunk.heading, chars: [...chunk.body].length })),
+    chunks: chunks.map((chunk) => ({
+      seq: chunk.seq,
+      heading: chunk.heading,
+      chars: [...chunk.body].length,
+      recall_count: Number(chunk.recall_count ?? 0),
+    })),
   };
+}
+
+/** 文档状态：停用/归档的文档不参与检索，但仍可读、可恢复。 */
+export function setKnowledgeDocState(person, docId, state) {
+  const nextState = String(state ?? '').trim();
+  if (!DOC_STATES.has(nextState)) throw new Error('state must be active, disabled, or archived');
+  const row = getDb().prepare('SELECT * FROM kb_docs WHERE id = ?').get(String(docId));
+  if (!row || !canReadKnowledge(person, row)) return null;
+  const now = new Date().toISOString();
+  getDb().prepare(`
+    INSERT INTO kb_doc_state(doc_id, state, updated_by, updated_at) VALUES (?, ?, ?, ?)
+    ON CONFLICT(doc_id) DO UPDATE SET state = excluded.state, updated_by = excluded.updated_by, updated_at = excluded.updated_at
+  `).run(row.id, nextState, person?.id ?? '', now);
+  return { doc_id: row.id, title: row.title, state: nextState, updated_by: person?.id ?? '', updated_at: now };
 }

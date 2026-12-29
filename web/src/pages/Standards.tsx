@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { PageHead, Section, Loading, ErrorState, Empty } from '../components/ui';
-import { HubTabs } from '../components/HubTabs';
 import { Dialog } from '../components/overlays';
 import { Markdown } from '../components/markdown';
 import { useStandards } from '../lib/queries';
@@ -15,17 +14,11 @@ export function Standards() {
       <PageHead
         crumb={[{ label: 'System 8' }, { label: '02 能力中台' }, { label: '标准' }]}
         title="标准"
-        lede="验收标准随能力包版本发布，是交付证据的一部分。标准正文可读，是否通过要由真实验收记录回答。"
-        meta={[
-          { label: '接口', value: 'GET /api/v1/standards' },
-          { label: '标准集', value: standards.data ? `${standards.data.total} 份` : '—' },
-        ]}
-      />
-      <div style={{ paddingTop: 18 }}><HubTabs current="standards" /></div>
+        lede="标准随能力包版本发布，正文可读。"      />
 
       {standards.isLoading && <Section index="00" title="读取标准"><Loading /></Section>}
       {standards.isError && <Section index="00" title="读取标准"><ErrorState error={standards.error} retry={() => standards.refetch()} /></Section>}
-      {standards.data && standards.data.items.length === 0 && <Section index="01" title="标准"><Empty title="没有可见标准" body="当前身份没有可读的能力包，因此也没有验收标准。" /></Section>}
+      {standards.data && standards.data.items.length === 0 && <Section index="01" title="标准"><Empty title="没有可见标准" /></Section>}
 
       {standards.data?.items.map((standard, index) => (
         <Section
@@ -41,10 +34,12 @@ export function Standards() {
           ) : (
             <div className="records" style={{ borderTopColor: 'var(--rule)' }}>
               {standard.items.map((item, itemIndex) => (
-                <div className="record" key={itemIndex} style={{ gridTemplateColumns: '48px minmax(0, 1fr) 90px', padding: '12px 4px' }}>
+                <div className="record" key={itemIndex} style={{ gridTemplateColumns: '40px minmax(0, 1fr) 70px', padding: '10px 4px' }}>
                   <span className="mono tiny muted">{String(itemIndex + 1).padStart(2, '0')}</span>
                   <span className="small">{item.text}</span>
-                  <span className="row-end tiny muted" style={{ justifyContent: 'flex-end' }}>{item.checked ? '[x]' : '[ ]'}</span>
+                  <span className="row-end tiny" style={{ justifyContent: 'flex-end', color: item.checked ? 'var(--ok)' : 'var(--ink-faint)' }}>
+                    {item.checked ? '已核' : ''}
+                  </span>
                 </div>
               ))}
             </div>

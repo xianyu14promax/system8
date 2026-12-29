@@ -7,7 +7,7 @@ function readJson(file) {
   return JSON.parse(fs.readFileSync(file, 'utf8'));
 }
 
-function canReadCapability(person, manifest) {
+export function canReadCapability(person, manifest) {
   const visibility = manifest.visibility ?? 'company';
   if (visibility === 'company') return true;
   if (visibility === 'team') return manifest.team === person.team;

@@ -21,7 +21,19 @@
     "test:path": "node --import ./tests/test-bootstrap.mjs tests/path-safety.mjs",
     "test:scope": "node --import ./tests/test-bootstrap.mjs tests/scope-matrix.mjs",
     "test:redact": "node --import ./tests/test-bootstrap.mjs tests/log-redaction.mjs",
-    "test:api": "node --import ./tests/test-bootstrap.mjs tests/api-v1.mjs"
+    "test:api": "node --import ./tests/test-bootstrap.mjs tests/api-v1.mjs",
+    "test:p3": "node --import ./tests/test-bootstrap.mjs tests/p3-capabilities.mjs",
+    "test:p3-publisher": "node --import ./tests/test-bootstrap.mjs tests/p3-publisher-feedback.mjs",
+    "test:workspaces": "node --import ./tests/test-bootstrap.mjs tests/workspaces.mjs",
+    "test:p42": "node --import ./tests/test-bootstrap.mjs tests/p42-collaboration.mjs",
+    "test:p5": "node --import ./tests/test-bootstrap.mjs tests/p5-agent-connect.mjs",
+    "test:defects": "node --import ./tests/test-bootstrap.mjs tests/regression-artifact-run-id.mjs",
+    "test:context": "node --import ./tests/test-bootstrap.mjs tests/context-builder.mjs",
+    "test:convergence": "node --import ./tests/test-bootstrap.mjs tests/work-convergence.mjs",
+    "test:honesty": "node --import ./tests/test-bootstrap.mjs tests/honesty-and-security.mjs",
+    "test:closure": "node tools/run-regression-closure.mjs",
+    "test:e2e:closure": "node tools/e2e-workbuddy-closure.mjs",
+    "test:real:closure": "node tools/real-claude-smoke.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/client": "^2.4.0",

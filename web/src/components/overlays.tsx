@@ -23,6 +23,8 @@ export function Dialog({
   onClose,
   children,
   footer,
+  wide = false,
+  className,
 }: {
   open: boolean;
   title: ReactNode;
@@ -30,18 +32,20 @@ export function Dialog({
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
+  wide?: boolean;
+  className?: string;
 }) {
   useDismiss(open, onClose);
   const panelRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
-    const input = panelRef.current?.querySelector<HTMLElement>('input, textarea, select, button');
+    const input = panelRef.current?.querySelector<HTMLElement>('input:not([type="hidden"]), textarea, select, button');
     input?.focus();
   }, [open]);
   if (!open) return null;
   return createPortal(
     <div className="overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <div className="panel" role="dialog" aria-modal="true" aria-label={typeof title === 'string' ? title : '对话框'} ref={panelRef}>
+      <div className={`panel${wide ? ' is-wide' : ''}${className ? ` ${className}` : ''}`} role="dialog" aria-modal="true" aria-label={typeof title === 'string' ? title : '对话框'} ref={panelRef}>
         <div className="panel-head">
           <div>
             {kicker && <div className="kicker" style={{ marginBottom: 4 }}>{kicker}</div>}

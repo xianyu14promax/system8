@@ -1,0 +1,142 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { test, expect } from '@playwright/test';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const SHOTS = path.resolve(here, '..', 'evidence', 'screenshots');
+fs.mkdirSync(SHOTS, { recursive: true });
+
+const PASSWORD_OF: Record<string, string> = { alice: 'alice123', bob: 'bob123', carol: 'carol123' };
+
+async function login(page: import('@playwright/test').Page, personId: string) {
+  await page.goto('/');
+  await page.getByLabel('账号').fill(personId);
+  await page.getByLabel('密码').fill(PASSWORD_OF[personId]);
+  await page.getByRole('button', { name: '登录', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '你现在要完成什么？' })).toBeVisible();
+}
+
+async function clearAcquisitions(page: import('@playwright/test').Page) {
+  const mine = await page.request.get('/api/v1/capabilities/mine');
+  expect(mine.ok()).toBeTruthy();
+  const payload = await mine.json();
+  for (const item of payload.items ?? []) {
+    const reset = await page.request.delete(`/api/v1/capabilities/${encodeURIComponent(item.capability_key)}/acquire`, {
+      headers: { 'x-system8-request': '1' },
+    });
+    if (reset.status() !== 409) expect(reset.ok()).toBeTruthy();
+  }
+}
+
+test.describe.configure({ mode: 'serial' });
+
+test('工作台是个人能力入口，不再展示经营看板', async ({ page }) => {
+  await login(page, 'alice');
+
+  await expect(page.getByText('找能力')).toBeVisible();
+  await expect(page.getByText('我的能力', { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole('heading', { name: '本地 Agent' })).toBeVisible();
+  await expect(page.getByText('最近使用与交付')).toBeVisible();
+  await expect(page.getByRole('textbox', { name: '全局能力搜索' })).toBeVisible();
+  await expect(page.getByRole('link', { name: '浏览能力' })).toBeVisible();
+  await expect(page.getByRole('link', { name: '我的能力' })).toBeVisible();
+  await expect(page.getByRole('link', { name: '连接 Agent' })).toBeVisible();
+  await expect(page.getByRole('link', { name: '我的交付' })).toBeVisible();
+
+  const body = await page.locator('body').innerText();
+  expect(body).not.toContain('能力与知识台账');
+  expect(body).not.toContain('待处理事项');
+  expect(body).not.toContain('最近操作');
+  expect(body).not.toContain('Token 到期');
+  expect(body).not.toContain('团队共享');
+  expect(body).not.toContain('公司共享');
+  expect(body).not.toContain('使用次数');
+  await page.screenshot({ path: path.join(SHOTS, 'workbench-home.png'), fullPage: true });
+});
+
+test('首页检索走真实 API，结果能进入能力详情，无结果有空状态', async ({ page }) => {
+  await login(page, 'alice');
+  const search = page.getByRole('textbox', { name: '全局能力搜索' });
+
+  await search.fill('solo');
+  await expect(page.locator('.home-result-group').filter({ hasText: '能力包' })).toBeVisible();
+  await expect(page.locator('.home-result-group').filter({ hasText: 'Skill' })).toBeVisible();
+  await expect(page.locator('.home-result-group').filter({ hasText: 'Knowledge' })).toBeVisible();
+  await expect(page.locator('.home-result-group').filter({ hasText: 'Standard' })).toBeVisible();
+  await page.screenshot({ path: path.join(SHOTS, 'workbench-search.png'), fullPage: true });
+
+  await page.locator('.home-result-group').filter({ hasText: '能力包' })
+    .getByRole('link', { name: /solo-to-team/ })
+    .first()
+    .click();
+  await expect(page.getByRole('heading', { name: 'solo-to-team', exact: true })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole('heading', { name: '你现在要完成什么？' })).toBeVisible();
+
+  await search.fill('zzzz-no-match');
+  await expect(page.getByText('没有匹配结果')).toBeVisible();
+  await expect(page.getByRole('link', { name: '浏览能力目录' })).toBeVisible();
+  await page.screenshot({ path: path.join(SHOTS, 'workbench-search-empty.png'), fullPage: true });
+
+  await search.fill('mcp');
+  await expect(page.locator('.home-result-group').filter({ hasText: 'MCP' })).toBeVisible();
+  await expect(page.getByText('MCP 接入点').first()).toBeVisible();
+});
+
+test('获取能力后首页刷新仍显示获取、安装、验证三个独立状态', async ({ page }) => {
+  await login(page, 'alice');
+  await clearAcquisitions(page);
+
+  await page.goto('/capabilities/solo-to-team');
+  await expect(page.getByRole('heading', { name: 'solo-to-team', exact: true })).toBeVisible();
+  const ack = page.locator('label.check input[type="checkbox"]');
+  await ack.check();
+  await page.getByRole('button', { name: '确认获取该能力' }).click();
+  await expect(page.locator('.card-title', { hasText: '已获取 v0.3.0' })).toBeVisible();
+
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: '你现在要完成什么？' })).toBeVisible();
+  const row = page.locator('.home-mine-row').filter({ hasText: 'solo-to-team' });
+  await expect(row).toBeVisible();
+  await expect(row.getByText('锁定 v0.3.0')).toBeVisible();
+  await expect(row.getByText('未回报安装')).toBeVisible();
+  await expect(row.getByText('未验证')).toBeVisible();
+  await expect(row.getByRole('link', { name: '打开详情' })).toBeVisible();
+  await page.screenshot({ path: path.join(SHOTS, 'workbench-mine.png'), fullPage: true });
+
+  await page.reload();
+  await expect(page.locator('.home-mine-row').filter({ hasText: 'solo-to-team' })).toBeVisible();
+});
+
+test('未获取能力时显示真实空状态，并能回到能力目录', async ({ page }) => {
+  await login(page, 'bob');
+  await clearAcquisitions(page);
+  await page.goto('/');
+  await expect(page.getByText('当前尚未获取能力')).toBeVisible();
+  await expect(page.getByRole('link', { name: '浏览能力目录' })).toBeVisible();
+  await expect(page.getByRole('link', { name: '浏览能力目录' }).first()).toHaveAttribute('href', '/capabilities');
+  await page.screenshot({ path: path.join(SHOTS, 'workbench-empty.png'), fullPage: true });
+});
+
+test('首页在 1280 窄桌面没有横向溢出', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await login(page, 'alice');
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+  expect(overflow).toBeFalsy();
+  await page.screenshot({ path: path.join(SHOTS, 'workbench-1280.png'), fullPage: true });
+});
+
+test('真实 API 失败时首页显示错误态，不用假数据兜底', async ({ page }) => {
+  await login(page, 'alice');
+  await page.route('**/api/v1/capabilities/mine', (route) => route.fulfill({
+    status: 500,
+    contentType: 'application/json',
+    body: JSON.stringify({ error: { code: 'TEST_FAILURE', message: '测试注入的真实接口失败' } }),
+  }));
+  await page.goto('/');
+  await expect(page.getByText('请求失败 · 500 / TEST_FAILURE')).toBeVisible();
+  await expect(page.getByText('测试注入的真实接口失败')).toBeVisible();
+  await page.screenshot({ path: path.join(SHOTS, 'workbench-error.png'), fullPage: true });
+});
+

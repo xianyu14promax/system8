@@ -1,0 +1,157 @@
+/* 第 4 层：证据块 + 每页来源标注。 */
+
+.evb {
+  margin-top: 16px;
+  border: 1px solid var(--app-border-subtle, #edf1f5);
+  border-radius: var(--app-radius-md, 8px);
+  background: var(--app-surface, #fff);
+  font-size: 12.5px;
+}
+
+.evb-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.evb-summary::-webkit-details-marker { display: none; }
+
+.evb-title { font-weight: 620; color: var(--app-text, #1c2733); }
+.evb-source {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--app-font-mono, Consolas, monospace);
+  font-size: 11px;
+  color: var(--app-text-3, #8592a3);
+}
+
+.evb-toggle {
+  width: 8px;
+  height: 8px;
+  border-right: 1.4px solid var(--app-text-3, #8592a3);
+  border-bottom: 1.4px solid var(--app-text-3, #8592a3);
+  transform: rotate(45deg);
+  transition: transform 0.15s ease;
+  margin-top: -3px;
+}
+
+.evb[open] .evb-toggle { transform: rotate(-135deg); margin-top: 3px; }
+
+.evb-rows {
+  margin: 0;
+  padding: 2px 12px 10px;
+  display: grid;
+  gap: 0;
+  border-top: 1px solid var(--app-border-subtle, #edf1f5);
+}
+
+.evb-refs { list-style: none; margin: 0; padding: 2px 8px 8px; border-top: 1px solid var(--app-border-subtle, #edf1f5); }
+.evb-ref {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 4px;
+  border-bottom: 1px solid var(--app-border-subtle, #edf1f5);
+  text-decoration: none;
+  color: var(--app-text, #1c2733);
+  font-size: 12px;
+  min-width: 0;
+}
+.evb-refs li:last-child .evb-ref { border-bottom: 0; }
+.evb-ref:hover { background: var(--app-surface-2, #f8f9fb); }
+.evb-badge {
+  flex: 0 0 auto;
+  padding: 0 6px;
+  height: 17px;
+  line-height: 17px;
+  border-radius: 3px;
+  background: var(--app-surface-3, #eef2f6);
+  color: var(--app-text-2, #566473);
+  font-size: 12px;
+  font-weight: 600;
+}
+.evb-id { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.evb-status { flex: 0 0 auto; font-size: 12px; padding: 0 5px; border-radius: 999px; background: var(--app-surface-2, #f8f9fb); color: var(--app-text-2, #566473); }
+.evb-status.is-ok { background: #eaf5ee; color: #2f7d54; }
+.evb-status.is-warn { background: #fbf4e8; color: #8a642c; }
+.evb-status.is-danger { background: #fbebea; color: #b5473f; }
+.evb-at { margin-left: auto; flex: 0 0 auto; color: var(--app-text-3, #8592a3); font-size: 12px; }
+.evb-empty { margin: 0; padding: 8px 12px; border-top: 1px solid var(--app-border-subtle, #edf1f5); color: var(--app-warn, #b7791f); font-size: 11.5px; }
+
+.evb-row {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 12px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--app-border-subtle, #edf1f5);
+}
+
+.evb-row:last-child { border-bottom: 0; }
+.evb-row dt { margin: 0; color: var(--app-text-3, #8592a3); font-size: 11.5px; }
+.evb-row dd {
+  margin: 0;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  overflow-wrap: anywhere;
+  color: var(--app-text, #1c2733);
+}
+
+.evb-row dd.mono { font-family: var(--app-font-mono, Consolas, monospace); font-size: 11px; }
+
+.evb-missing { color: var(--app-warn, #b7791f); font-size: 11.5px; }
+
+.evb-link {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--app-brand, #2b5c9e);
+  text-decoration: none;
+  cursor: pointer;
+  font: inherit;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.evb-link:hover { text-decoration: underline; }
+
+.evb-api {
+  margin: 0;
+  padding: 7px 12px;
+  border-top: 1px solid var(--app-border-subtle, #edf1f5);
+  color: var(--app-text-3, #8592a3);
+  font-size: 11px;
+}
+
+.evb-api code {
+  font-family: var(--app-font-mono, Consolas, monospace);
+  color: var(--app-text-2, #566473);
+}
+
+.pg-source {
+  margin: 10px 0 0;
+  font-size: 11px;
+  color: var(--app-text-3, #8592a3);
+  overflow-wrap: anywhere;
+}
+.pg-source summary {
+  cursor: pointer;
+  color: var(--ink-soft);
+  font-size: 11px;
+}
+
+.pg-source-path {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--ink-soft);
+  word-break: break-all;
+}

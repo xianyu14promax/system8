@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { getDb } from './store.mjs';
-import { verifyToken } from './tokens.mjs';
+import { issueToken, verifyToken } from './tokens.mjs';
 
 const SESSION_TTL_MINUTES = Number(process.env.CAPCLOUD_SESSION_TTL_MINUTES ?? 480);
 const SESSION_COOKIE = 's8_session';
@@ -47,6 +47,16 @@ export function createSession(rawToken, meta = {}) {
     tokenExpiresAt: verified.expiresAt,
     expiresAt: expires,
   };
+}
+
+/**
+ * 账号密码登录：密码只在 auth 层校验；成功后签发一个不返回给浏览器的
+ * 内部 token，沿用既有 web_sessions -> tokens 审计与会话失效模型。
+ */
+export function createPasswordSession(person, meta = {}) {
+  const ttlDays = SESSION_TTL_MINUTES / (24 * 60);
+  const issued = issueToken(person.id, '账号密码登录', person.scopes, ttlDays);
+  return createSession(issued.token, meta);
 }
 
 export function lookupSession(sessionId) {
@@ -96,8 +106,17 @@ export function listSessions(personId) {
   `).all(personId);
 }
 
+/**
+ * 清理过期会话与它们背后的登录 token。
+ * 之前只删 web_sessions，账号密码登录签发的内部 token 永远留在 tokens 表里，
+ * 身份页与治理体检里堆出上百条「已过期」。
+ */
 export function gcSessions() {
-  getDb().prepare('DELETE FROM web_sessions WHERE expires_at <= ?').run(nowIso());
+  const db = getDb();
+  const now = nowIso();
+  db.prepare('DELETE FROM web_sessions WHERE expires_at <= ?').run(now);
+  // 过期且没被撤销的 token 已无法再通过校验，直接清掉；被撤销的保留作审计记录。
+  db.prepare("DELETE FROM tokens WHERE (revoked_at IS NULL OR revoked_at = '') AND expires_at <= ?").run(now);
 }
 
 export { SESSION_COOKIE };

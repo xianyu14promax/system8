@@ -1,0 +1,134 @@
+{
+  "name": "solo-to-team",
+  "version": "0.3.0",
+  "description": "一人成队协作方法包 0.3：新增版本更新证据登记，交付账本依赖与 Hermes Runtime 支持。",
+  "category": "协作方法",
+  "publisher": "company",
+  "visibility": "company",
+  "owner": "company",
+  "status": "published",
+  "published_at": "2026-12-03T09:00:00.000Z",
+  "release_notes": "新增 update-evidence-log 技能；依赖 evidence-ledger 交付账本；支持 Hermes Runtime；新增读取知识库权限用于核对团队标准。",
+  "source": "solo-to-team-skills v0.3.0",
+  "license": "MIT (see LICENSE and NOTICE)",
+  "entry_skill": "dispatch-accept-verify",
+  "skills": [
+    {
+      "name": "dispatch-accept-verify",
+      "title": "派出去的活要收回来",
+      "path": "skills/dispatch-accept-verify/SKILL.md",
+      "description": "任务登记、到点检查、接单/收到成果/验收分开记。"
+    },
+    {
+      "name": "evidence-before-done",
+      "title": "交活前要有证据",
+      "path": "skills/evidence-before-done/SKILL.md",
+      "description": "说完成之前，先拿到对得上当前版本的有效证据。"
+    },
+    {
+      "name": "beginner-ops-writing",
+      "title": "新手操作说明",
+      "path": "skills/beginner-ops-writing/SKILL.md",
+      "description": "一次一步、点名唯一、写清做完会看到什么。"
+    },
+    {
+      "name": "ops-case-notes",
+      "title": "真实弯路记录",
+      "path": "skills/ops-case-notes/SKILL.md",
+      "description": "脱敏运营记录：问题、改法、结果、仍未解决。"
+    },
+    {
+      "name": "update-evidence-log",
+      "title": "更新要留证据",
+      "path": "skills/update-evidence-log/SKILL.md",
+      "description": "能力换版本时，记录旧版本、新版本、权限变化和验证证据。"
+    }
+  ],
+  "checklist": "checklists/acceptance.md",
+  "instructions": "instructions.md",
+  "inputs": [
+    { "name": "task", "type": "text", "required": true, "description": "这次要交付的任务和验收口径" },
+    { "name": "workspace", "type": "directory", "required": true, "description": "产物要落到的本地目录" }
+  ],
+  "outputs": [
+    { "name": "result.md", "type": "markdown", "required": true, "description": "任务结论与证据索引" },
+    { "name": "dispatch-ledger", "type": "table", "required": false, "description": "待收 / 已接单 / 已收到 / 已验收 登记" },
+    { "name": "update-log.md", "type": "markdown", "required": false, "description": "版本更新前的差异与更新后的验证证据" }
+  ],
+  "not_applicable": [
+    "需要跨部门审批链或组织架构的场景",
+    "需要云端集中调度多个 Agent 的场景"
+  ],
+  "boundaries": [
+    "只提供协作方法与验收口径，不替用户执行任务",
+    "不读取能力范围之外的团队知识"
+  ],
+  "dependencies": [
+    {
+      "capability": "evidence-ledger",
+      "version_range": ">=0.1.0",
+      "required": true,
+      "reason": "交付账本提供可追溯的 run 记录格式，更新日志要引用它"
+    }
+  ],
+  "runtime_compatibility": [
+    {
+      "runtime": "claude-code",
+      "version_range": ">=1.0.0",
+      "os": ["windows", "macos", "linux"],
+      "required_components": ["文件读写", "终端命令", "MCP 客户端"],
+      "install_method": "把 skills/* 复制到项目 .claude/skills 下",
+      "verified": true,
+      "known_limits": "长会话下需要手动压缩上下文"
+    },
+    {
+      "runtime": "hermes",
+      "version_range": ">=0.8.0",
+      "os": ["windows", "macos", "linux"],
+      "required_components": ["文件读写", "MCP 客户端"],
+      "install_method": "把 skills/* 复制到 Hermes 的 skills 目录",
+      "verified": true,
+      "known_limits": "首次连接需要手动确认 MCP 服务的 Bearer Token"
+    },
+    {
+      "runtime": "codex",
+      "version_range": ">=0.4.0",
+      "os": ["windows", "macos", "linux"],
+      "required_components": ["文件读写", "终端命令"],
+      "install_method": "把 skills/* 复制到项目 .codex/skills 下",
+      "verified": false,
+      "known_limits": "尚无本版本真实运行记录"
+    }
+  ],
+  "required_permissions": [
+    {
+      "kind": "filesystem",
+      "level": "write",
+      "target": "用户选择的本地工作目录",
+      "reason": "写入 result.md、登记表与更新日志",
+      "scope": null
+    },
+    {
+      "kind": "tool",
+      "level": "call",
+      "target": "终端命令",
+      "reason": "复算哈希、打开产物核对",
+      "scope": null
+    },
+    {
+      "kind": "scope",
+      "level": "read",
+      "target": "团队知识库",
+      "reason": "核对团队验收标准与既有弯路记录",
+      "scope": "knowledge:read"
+    }
+  ],
+  "verification_requirements": [
+    { "key": "structure", "label": "能力包结构检查", "type": "structure", "required": true },
+    { "key": "manifest", "label": "Manifest 字段检查", "type": "manifest", "required": true },
+    { "key": "dependency", "label": "依赖检查", "type": "dependency", "required": true },
+    { "key": "runtime", "label": "Runtime 兼容性检查", "type": "runtime", "required": true },
+    { "key": "real_run", "label": "本地真实运行验证", "type": "real_run", "required": true },
+    { "key": "business", "label": "业务效果验证", "type": "business", "required": false }
+  ]
+}

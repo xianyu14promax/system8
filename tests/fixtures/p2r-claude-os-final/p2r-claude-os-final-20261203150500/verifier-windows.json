@@ -1,0 +1,148 @@
+{
+  "verifier": {
+    "id": "bob",
+    "name": "Bob",
+    "team": "content",
+    "scopes": [
+      "memory:read",
+      "memory:write",
+      "knowledge:read",
+      "skill:read",
+      "result:sync",
+      "result:read"
+    ]
+  },
+  "subject": {
+    "run_id": "p2r-claude-os-final-20261203150500",
+    "id": "alice:p2r-claude-os-final-20261203150500",
+    "person_id": "alice",
+    "task": "P2-R 最终 Claude Code OS隔离回归：用 solo-to-team 写一条待收登记",
+    "agent": "Claude Code",
+    "visibility": "team",
+    "capability_pack": "solo-to-team@0.2.0",
+    "created_at": "2026-12-03T07:00:05.064Z"
+  },
+  "criteria_version": "solo-to-team@0.2.0 / P2-Verifier-v1",
+  "evidence": {
+    "acceptance_self_reported": {
+      "status": "pass",
+      "checklist": [
+        "任务标识唯一",
+        "9栏齐全",
+        "文件存在且单行"
+      ],
+      "notes": "文件存在，UTF-8 无 BOM，LF 结尾，单行且全角竖线分隔共 9 栏；sha256 已复算。"
+    },
+    "artifacts": [
+      {
+        "name": "dispatch-line.md",
+        "path": "alice/p2r-claude-os-final-20261203150500/dispatch-line.md",
+        "status": "PASS",
+        "reason": "hash, size, and business fields match",
+        "declared": {
+          "sha256": "739204496bf3e3270706a9e8bee051fc1f951fe937cc37344f315cc6ec3c31a6",
+          "size": 313
+        },
+        "actual": {
+          "sha256": "739204496bf3e3270706a9e8bee051fc1f951fe937cc37344f315cc6ec3c31a6",
+          "size": 313
+        },
+        "business": {
+          "line_count": 1,
+          "field_count": 9,
+          "single_line": true,
+          "nine_fields": true,
+          "first_field_is_dispatch": true,
+          "task_id_present": true,
+          "task_id_matches": true,
+          "executor_present": true,
+          "result_location_present": true,
+          "result_path_matches": true,
+          "completion_rule_present": true,
+          "first_line": "待收｜p2r-claude-os-final-20261203150500｜P2-R 最终 Claude Code OS隔离回归：用 solo-to-team 写一条待收登记｜Alice / Claude Code｜Alice｜2026-12-03 15:05｜Alice｜data/results/alice/p2r-claude-os-final-20261203150500/dispatch-line.md｜文件存在、单行、9 栏齐全、sha256 可复算"
+        }
+      }
+    ],
+    "result_search": {
+      "id": "alice:p2r-claude-os-final-20261203150500",
+      "person_id": "alice",
+      "run_id": "p2r-claude-os-final-20261203150500",
+      "task": "P2-R 最终 Claude Code OS隔离回归：用 solo-to-team 写一条待收登记",
+      "agent": "Claude Code",
+      "visibility": "team",
+      "created_at": "2026-12-03T07:00:05.064Z",
+      "capability_pack": "solo-to-team@0.2.0",
+      "summary": "按 solo-to-team 的 dispatch-accept-verify 写法，在 tests/fixtures/p2r-claude-os-final/p2r-claude-os-final-20261203150500/dispatch-line.md 写入一条「待收」登记：任务标识 p2r-claude-os-final-20261203150500，执行者 Alice / Claude Code，结果位置 data/results/alice/p2r-claude-os-final-20261203150500/dispatch-line.md，验收标准为文件存在、单行、9 栏齐全、sha256 可复算。回读核验：313 字节，UTF-8 无 BOM，仅 1 行，全角竖线分隔 9 栏，末尾换行，sha256=739204496bf3e3270706a9e8bee051fc1f951fe937cc37344f315cc6ec3c31a6。搜索内容团队 SOP 仅使用 team-content 可见的两篇文档（内容团队 SOP、内容团队复盘模板），未使用未授权内容。",
+      "acceptance": {
+        "status": "pass",
+        "checklist": [
+          "任务标识唯一",
+          "9栏齐全",
+          "文件存在且单行"
+        ],
+        "notes": "文件存在，UTF-8 无 BOM，LF 结尾，单行且全角竖线分隔共 9 栏；sha256 已复算。"
+      },
+      "artifacts": [
+        {
+          "name": "dispatch-line.md",
+          "sha256": "739204496bf3e3270706a9e8bee051fc1f951fe937cc37344f315cc6ec3c31a6",
+          "size": 313,
+          "kind": "text",
+          "path": "alice/p2r-claude-os-final-20261203150500/dispatch-line.md"
+        }
+      ]
+    },
+    "artifact_count": 1,
+    "total_bytes": 313
+  },
+  "checks": [
+    {
+      "name": "exact result lookup",
+      "status": "PASS",
+      "detail": "alice:p2r-claude-os-final-20261203150500"
+    },
+    {
+      "name": "result belongs to expected executor",
+      "status": "PASS",
+      "detail": "result=alice, expected=alice"
+    },
+    {
+      "name": "verifier is not executor",
+      "status": "PASS",
+      "detail": "verifier=bob, executor=alice"
+    },
+    {
+      "name": "agent label matches",
+      "status": "PASS",
+      "detail": "declared=Claude Code, expected=Claude Code"
+    },
+    {
+      "name": "capability pack matches",
+      "status": "PASS",
+      "detail": "declared=solo-to-team@0.2.0, expected=solo-to-team@0.2.0"
+    },
+    {
+      "name": "acceptance status is pass",
+      "status": "PASS",
+      "detail": "\"pass\""
+    },
+    {
+      "name": "acceptance checklist has at least 3 items",
+      "status": "PASS",
+      "detail": "3 items"
+    },
+    {
+      "name": "artifact metadata present",
+      "status": "PASS",
+      "detail": "1 artifacts"
+    },
+    {
+      "name": "artifact dispatch-line.md",
+      "status": "PASS",
+      "detail": "hash, size, and business fields match"
+    }
+  ],
+  "failures": [],
+  "verdict": "PASS",
+  "verified_at": "2026-12-03T07:00:18.041Z"
+}

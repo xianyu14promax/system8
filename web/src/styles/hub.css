@@ -1,0 +1,159 @@
+/* 分区页（hub）与对象原语：tab 条、嵌入、字段栅格 */
+
+.hub-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-bottom: 1px solid var(--rule);
+  margin: 0 0 20px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.hub-tabs::-webkit-scrollbar { display: none; }
+
+.hub-tab {
+  appearance: none;
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: 9px 11px 10px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--ink-soft);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.hub-tab:hover { color: var(--ink); }
+.hub-tab.is-active {
+  color: var(--ink);
+  border-bottom-color: var(--ink);
+  font-weight: 600;
+}
+.hub-count {
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1;
+  padding: 3px 5px;
+  border-radius: var(--r-xs);
+  background: var(--paper-deep);
+  color: var(--ink-faint);
+}
+.hub-tab.is-active .hub-count {
+  background: var(--accent-wash);
+  color: var(--accent);
+}
+
+/* 嵌入页面：去掉它自己的页头与 01/02/03 编号，只留内容 */
+.hub-embed .page-head { display: none; }
+.hub-embed .section-index { display: none; }
+.hub-embed .section-head { margin-top: 0; }
+.hub-embed > * { margin-top: 0; }
+
+/* 字段栅格：label 左、值右，一行一条 */
+.kv-grid { display: grid; gap: 0 32px; margin: 0; }
+.kv-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--app-border-subtle);
+}
+.kv-row:last-child { border-bottom: 0; }
+.kv-row dt {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--ink-faint);
+}
+.kv-row dd {
+  margin: 0;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--ink);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+/* 能力目录工具条：搜索与筛选一行 */
+.caps-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 16px;
+}
+.caps-toolbar .input { flex: 1 1 240px; max-width: 360px; }
+.caps-toolbar .caps-chips { flex: 2 1 320px; }
+
+/* 对象自带的一句说明：贴着标题下方，不进页头、不另起卡片 */
+.cap-desc {
+  margin: -6px 0 16px;
+  max-width: 760px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink-soft);
+}
+
+/* 详情里的三列行：名字 / 类型 / 说明，说明可换行，不与前两列挤在一起 */
+.cap-pane .row-between {
+  align-items: baseline;
+  gap: 14px;
+}
+.cap-pane .row-between > .soft {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+/* 能力目录：旧入口说明带、目录构成行、汇总视图（新增，前缀 capx-） */
+.capx-note {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--rule);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--r-xs);
+  background: var(--accent-wash);
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink-soft);
+}
+
+.capx-constitution {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 0 0 16px;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.capx-constitution span {
+  white-space: nowrap;
+}
+
+.capx-summary {
+  margin: 0 0 16px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  background: var(--paper);
+}
+
+.capx-summary-head {
+  padding: 10px 12px;
+  font-size: 13px;
+  color: var(--ink);
+  cursor: pointer;
+  user-select: none;
+}
+
+.capx-summary[open] .capx-summary-head {
+  border-bottom: 1px solid var(--rule);
+}
+
+.capx-summary .hub-embed {
+  padding: 12px;
+}

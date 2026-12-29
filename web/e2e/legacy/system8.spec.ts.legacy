@@ -4,11 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { test, expect } from '@playwright/test';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const people = JSON.parse(fs.readFileSync(path.resolve(here, '..', '..', 'data', 'people.json'), 'utf8')) as Array<{
-  id: string;
-  demo_token: string;
-}>;
-const tokenOf = (id: string) => people.find((person) => person.id === id)?.demo_token ?? '';
+const PASSWORD_OF: Record<string, string> = { alice: 'alice123', bob: 'bob123', carol: 'carol123' };
 
 const SHOTS = path.resolve(here, '..', 'evidence', 'screenshots');
 fs.mkdirSync(SHOTS, { recursive: true });
@@ -20,46 +16,83 @@ let issuedToken = '';
 
 async function login(page: import('@playwright/test').Page, personId: string) {
   await page.goto('/');
-  await page.getByLabel('Agent Token').fill(tokenOf(personId));
-  await page.getByRole('button', { name: '建立会话' }).click();
-  await expect(page.getByRole('heading', { name: '工作台' })).toBeVisible();
+  await page.getByLabel('账号').fill(personId);
+  await page.getByLabel('密码').fill(PASSWORD_OF[personId]);
+  await page.getByRole('button', { name: '登录', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '你现在要完成什么？' })).toBeVisible();
 }
 
-test('匿名请求与错误 Token 都被服务端拒绝', async ({ page, request }) => {
+test('匿名请求与错误账号密码都被服务端拒绝', async ({ page, request }) => {
   const anon = await request.get('/api/v1/overview');
   expect(anon.status()).toBe(401);
 
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: /用 Agent Token 进入/ })).toBeVisible();
-  await page.getByLabel('Agent Token').fill('cc_not_a_real_token');
-  await page.getByRole('button', { name: '建立会话' }).click();
-  await expect(page.getByRole('alert')).toContainText(/Token 无效/);
+  await expect(page.getByRole('heading', { name: '登录', exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: '填入 Alice' }).click();
+  await expect(page.getByLabel('账号')).toHaveValue('alice');
+  await expect(page.getByLabel('密码')).toHaveValue('alice123');
+  await page.getByLabel('密码').fill('wrong-password');
+  await page.getByRole('button', { name: '登录', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText(/账号或密码不正确/);
   await page.screenshot({ path: path.join(SHOTS, '01-login.png'), fullPage: true });
 });
 
 test('登录后工作台来自真实 API', async ({ page }) => {
   await login(page, 'alice');
-  await expect(page.locator('.page-title')).toHaveText('工作台');
-  await expect(page.getByText('能力与知识台账')).toBeVisible();
-  await expect(page.getByText('可见能力包')).toBeVisible();
-  await expect(page.getByText('最近交付')).toBeVisible();
+  await expect(page.locator('.page-title')).toHaveText('你现在要完成什么？');
+  await expect(page.getByText('找能力')).toBeVisible();
+  await expect(page.getByText('我的能力', { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole('heading', { name: '本地 Agent' })).toBeVisible();
+  await expect(page.getByText('最近使用与交付')).toBeVisible();
+  await expect(page.getByRole('textbox', { name: '全局能力搜索' })).toBeVisible();
   const body = await page.locator('body').innerText();
   expect(body.toLowerCase()).not.toContain('mock');
   expect(body).not.toContain('提升工作效率');
+  expect(body).not.toContain('能力与知识台账');
+  expect(body).not.toContain('待处理事项');
+  expect(body).not.toContain('最近操作');
+  expect(body).not.toContain('Token 到期');
   await page.screenshot({ path: path.join(SHOTS, '02-workbench.png'), fullPage: true });
 });
 
-test('能力获取写入服务端并在刷新后保留', async ({ page, request }) => {
+test('能力获取写入服务端并在刷新后保留', async ({ page }) => {
   await login(page, 'alice');
+  // 重置可能残留的生效获取记录，保证从“未获取”状态验证权限门禁
+  const reset = await page.request.delete('/api/v1/capabilities/solo-to-team/acquire', {
+    headers: { 'x-system8-request': '1', 'content-type': 'application/json' },
+  });
+  if (reset.status() !== 409) expect(reset.ok()).toBeTruthy();
   await page.goto('/capabilities/solo-to-team');
   await expect(page.getByRole('heading', { name: 'solo-to-team', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: '获取能力包' }).click();
-  await expect(page.getByText(/已获取 solo-to-team@0.2.0/)).toBeVisible();
+
+  // 权限确认门禁：未勾选权限前获取按钮禁用；后端同样拒绝未带 accept_permissions 的获取。
+  const ackCheckbox = page.locator('label.check input[type="checkbox"]');
+  const acquireButton = page.getByRole('button', { name: '确认获取该能力' });
+  await expect(ackCheckbox).not.toBeChecked();
+  await expect(acquireButton).toBeDisabled();
+
+  const gate = await page.request.post('/api/v1/capabilities/solo-to-team/acquire', {
+    headers: { 'content-type': 'application/json', 'x-system8-request': '1' },
+    data: { accept_permissions: false, note: 'e2e 门禁探测' },
+  });
+  expect(gate.status()).toBe(400);
+  const gateBody = await gate.json();
+  expect(gateBody.error.code).toBe('PERMISSION_ACK_REQUIRED');
+
+  await ackCheckbox.check();
+  await expect(acquireButton).toBeEnabled();
+  await acquireButton.click();
+
+  await expect(page.locator('.card-title', { hasText: '已获取 v0.3.0' })).toBeVisible();
+  await expect(page.getByText('ACQUIRED · v0.3.0')).toBeVisible();
+
   await page.reload();
-  await expect(page.getByRole('button', { name: '放弃获取' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '撤销获取' })).toBeVisible();
   const detail = await page.request.get('/api/v1/capabilities/solo-to-team');
   const payload = await detail.json();
   expect(payload.data.status.acquired).toBeTruthy();
+  expect(payload.data.status.acquired.version).toBe('0.3.0');
   await expect(page.getByText('安装发生在你的电脑上')).toBeVisible();
   await page.screenshot({ path: path.join(SHOTS, '03-capability-detail.png'), fullPage: true });
 });
@@ -208,3 +241,4 @@ test('设置页如实列出未实现边界', async ({ page }) => {
   await expect(page.getByText('未实现').first()).toBeVisible();
   await page.screenshot({ path: path.join(SHOTS, '08-settings.png'), fullPage: true });
 });
+

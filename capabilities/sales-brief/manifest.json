@@ -1,0 +1,61 @@
+{
+  "name": "sales-brief",
+  "version": "0.1.0",
+  "description": "销售简报：把一次客户沟通整理成一页可交接的简报，只对 sales 团队可见。",
+  "category": "销售支持",
+  "publisher": "company",
+  "visibility": "team",
+  "team": "sales",
+  "status": "published",
+  "published_at": "2026-11-27T09:00:00.000Z",
+  "release_notes": "首个版本：客户沟通简报模板。",
+  "entry_skill": "brief-compose",
+  "skills": [
+    {
+      "name": "brief-compose",
+      "title": "一页客户简报",
+      "path": "skills/brief-compose/SKILL.md",
+      "description": "客户、需求、异议、下一步，四段写完一页。"
+    }
+  ],
+  "checklist": "checklists/acceptance.md",
+  "instructions": "instructions.md",
+  "inputs": [
+    { "name": "conversation_notes", "type": "text", "required": true, "description": "本次客户沟通的原始记录" }
+  ],
+  "outputs": [
+    { "name": "brief.md", "type": "markdown", "required": true, "description": "一页客户简报" }
+  ],
+  "not_applicable": [
+    "需要报价审批或合同条款确认的场景"
+  ],
+  "boundaries": [
+    "只对 sales 团队可见；不写入客户个人隐私信息"
+  ],
+  "dependencies": [],
+  "runtime_compatibility": [
+    {
+      "runtime": "claude-code",
+      "version_range": ">=1.0.0",
+      "os": ["windows", "macos", "linux"],
+      "required_components": ["文件读写"],
+      "install_method": "把 skills/* 复制到项目 .claude/skills 下",
+      "verified": false,
+      "known_limits": ""
+    }
+  ],
+  "required_permissions": [
+    {
+      "kind": "filesystem",
+      "level": "write",
+      "target": "用户选择的本地工作目录",
+      "reason": "写入 brief.md",
+      "scope": null
+    }
+  ],
+  "verification_requirements": [
+    { "key": "structure", "label": "能力包结构检查", "type": "structure", "required": true },
+    { "key": "manifest", "label": "Manifest 字段检查", "type": "manifest", "required": true },
+    { "key": "runtime", "label": "Runtime 兼容性检查", "type": "runtime", "required": true }
+  ]
+}

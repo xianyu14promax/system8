@@ -64,6 +64,14 @@ async function login(token) {
   return cookie;
 }
 
+async function loginWithPassword(username, password) {
+  return fetch(`${BASE}/api/v1/session`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-system8-request': '1' },
+    body: JSON.stringify({ username, password }),
+  });
+}
+
 async function call(cookie, method, url, body, extraHeaders = {}) {
   const headers = { 'x-system8-request': '1', ...extraHeaders };
   if (cookie) headers.cookie = cookie;
@@ -89,8 +97,20 @@ try {
   check('anonymous request rejected', anon.status === 401, String(anon.status));
 
   const alice = await login(demoToken('alice'));
+  const bob = await login(demoToken('bob'));
   const session = await call(alice, 'GET', '/api/v1/session');
   check('session resolves identity', session.status === 200 && session.json?.data?.identity?.id === 'alice', JSON.stringify(session.json?.data?.identity));
+
+  const passwordLogin = await loginWithPassword('alice', 'alice123');
+  const passwordBody = await passwordLogin.json();
+  check('password login accepts local account', passwordLogin.status === 200 && passwordBody?.data?.identity?.id === 'alice', String(passwordLogin.status));
+  check('password login sets HttpOnly session cookie', /s8_session=/.test(passwordLogin.headers.get('set-cookie') ?? '') && /HttpOnly/i.test(passwordLogin.headers.get('set-cookie') ?? ''), '');
+
+  const wrongPassword = await loginWithPassword('alice', 'wrong-password');
+  check('password login rejects wrong password', wrongPassword.status === 401 && (await wrongPassword.json())?.error?.code === 'CREDENTIALS_INVALID', String(wrongPassword.status));
+
+  const missingPassword = await loginWithPassword('alice', '');
+  check('password login requires both fields', missingPassword.status === 400 && (await missingPassword.json())?.error?.code === 'CREDENTIALS_REQUIRED', String(missingPassword.status));
 
   const csrfMissing = await fetch(`${BASE}/api/v1/memory/csrf-probe`, {
     method: 'PUT',
@@ -108,13 +128,17 @@ try {
     && overview.json.data.knowledge.docs >= 5, JSON.stringify(overview.json?.data?.capabilities));
 
   const caps = await call(alice, 'GET', '/api/v1/capabilities');
-  check('capability list from disk', caps.json?.data?.items?.[0]?.name === 'solo-to-team', JSON.stringify(caps.json?.data?.items?.map((item) => item.name)));
+  check('capability list from disk', (caps.json?.data?.items ?? []).some((item) => item.capability_key === 'solo-to-team' && item.current_version === '0.3.0'), JSON.stringify(caps.json?.data?.items?.map((item) => `${item.capability_key}@${item.current_version}`)));
+  check('capability list hides other-team pack', !(caps.json?.data?.items ?? []).some((item) => item.capability_key === 'sales-brief'), JSON.stringify(caps.json?.data?.items?.map((item) => item.capability_key)));
 
-  const acquired = await call(alice, 'POST', '/api/v1/capabilities/solo-to-team/acquire', { note: 'api smoke' });
-  check('acquire capability persists', acquired.status === 200 && acquired.json.data.version === '0.2.0', JSON.stringify(acquired.json));
+  const acquireNoAck = await call(alice, 'POST', '/api/v1/capabilities/solo-to-team/acquire', { version: '0.3.0' });
+  check('acquire requires explicit permission acknowledgement', acquireNoAck.status === 400 && acquireNoAck.json?.error?.code === 'PERMISSION_ACK_REQUIRED', JSON.stringify(acquireNoAck.json?.error));
+
+  const acquired = await call(alice, 'POST', '/api/v1/capabilities/solo-to-team/acquire', { version: '0.3.0', accept_permissions: true, note: 'api smoke' });
+  check('acquire capability persists', acquired.status === 200 && acquired.json.data.version === '0.3.0', JSON.stringify(acquired.json?.data));
   const capDetail = await call(alice, 'GET', '/api/v1/capabilities/solo-to-team');
-  check('capability detail shows acquired', Boolean(capDetail.json?.data?.status?.acquired), JSON.stringify(capDetail.json?.data?.status));
-  check('capability detail never claims installed', capDetail.json?.data?.status?.installed === null, JSON.stringify(capDetail.json?.data?.status));
+  check('capability detail shows acquired', capDetail.json?.data?.status?.acquired?.version === '0.3.0', JSON.stringify(capDetail.json?.data?.status?.acquired));
+  check('capability detail never claims installed without report', capDetail.json?.data?.status?.installed === null, JSON.stringify(capDetail.json?.data?.status?.installed));
 
   const search = await call(alice, 'GET', `/api/v1/knowledge/search?q=${encodeURIComponent('内容团队 SOP')}`);
   check('knowledge search returns ACL-filtered hits', search.status === 200 && (search.json?.data?.items ?? []).length > 0, `${search.json?.data?.total} hits`);
@@ -200,7 +224,16 @@ try {
   const artifactText = await artifact.text();
   check('artifact download matches content', artifact.status === 200 && artifactText === content, `${artifactText.length} bytes`);
 
-  const decision = await call(alice, 'POST', `/api/v1/results/${encodeURIComponent(resultId)}/decision`, { decision: 'accepted', note: 'api smoke accepted' });
+  const privateDecision = await call(alice, 'POST', `/api/v1/results/${encodeURIComponent(resultId)}/decision`, { decision: 'accepted', note: 'self decision must fail' });
+  check('self decision by uploader rejected (403)', privateDecision.status === 403, `${privateDecision.status} ${privateDecision.json?.error?.code ?? ''}`);
+  const shareBeforeDecision = await call(alice, 'POST', `/api/v1/results/${encodeURIComponent(resultId)}/share`, { visibility: 'team' });
+  check('share to team before decision ok', shareBeforeDecision.status === 200, String(shareBeforeDecision.status));
+  const selfDecisionAfterShare = await call(alice, 'POST', `/api/v1/results/${encodeURIComponent(resultId)}/decision`, { decision: 'accepted', note: 'self review forbidden even in team' });
+  check('self decision still forbidden after team share', selfDecisionAfterShare.status === 403 && selfDecisionAfterShare.json?.error?.code === 'SELF_DECISION_FORBIDDEN', `${selfDecisionAfterShare.status} ${selfDecisionAfterShare.json?.error?.code ?? ''}`);
+  // 交付人不能自审自批：由同团队的 Bob 做出接受决定，且通过前必须逐项确认清单。
+  const unconfirmed = await call(bob, 'POST', `/api/v1/results/${encodeURIComponent(resultId)}/decision`, { decision: 'accepted', note: 'no checklist confirmed' });
+  check('accept without checklist confirmation rejected (409)', unconfirmed.status === 409 && unconfirmed.json?.error?.code === 'CHECKLIST_NOT_CONFIRMED', `${unconfirmed.status} ${unconfirmed.json?.error?.code ?? ''}`);
+  const decision = await call(bob, 'POST', `/api/v1/results/${encodeURIComponent(resultId)}/decision`, { decision: 'accepted', note: 'bob teammate accepted', checklist_confirmed: true });
   const verifyAfter = await call(alice, 'GET', `/api/v1/results/${encodeURIComponent(resultId)}/verify`);
   const decisionCheck = (verifyAfter.json?.data?.checks ?? []).find((item) => item.key === 'decision');
   check('decision persists into evidence', decision.status === 200 && decisionCheck?.status === 'pass', JSON.stringify(decisionCheck));
@@ -268,7 +301,6 @@ try {
   check('share scope changes', share.status === 200 && share.json.data.visibility === 'team', JSON.stringify(share.json));
 
   // 负向：bob 同团队可以看到 team 结果，但看不到 alice 私有记忆与私有交付。
-  const bob = await login(demoToken('bob'));
   const bobPrivate = await call(bob, 'GET', '/api/v1/results/alice%3Ademo-001');
   check('private result hidden from teammate', bobPrivate.status === 404, String(bobPrivate.status));
   const bobMemory = await call(bob, 'GET', '/api/v1/memory/smoke-key');

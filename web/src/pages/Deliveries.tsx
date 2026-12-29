@@ -1,120 +1,119 @@
-import { useDeferredValue, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { PageHead, Section, Loading, ErrorState, Empty, Pill } from '../components/ui';
-import { useResults } from '../lib/queries';
-import { acceptanceLabel, decisionLabel, formatDate, visibilityLabel } from '../lib/format';
+import { useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { Loading, ErrorState, Empty } from '../components/ui';
+import { Drawer } from '../components/overlays';
+import { useDeliveryDesk, useResults } from '../lib/queries';
+import { DeliveryNew } from './DeliveryNew';
+import { relativeTime } from '../lib/format';
+import '../styles/deliveries.css';
+
+/* 交付：一张一行 = 一件交出去、等人看的东西。
+   行上只有标题、谁交的、什么时候、结论（待验收 / 验收通过 / 被打回 / 已撤回），点进去再展开证据。 */
 
 export function Deliveries() {
-  const [query, setQuery] = useState('');
-  const [acceptance, setAcceptance] = useState('');
-  const [visibility, setVisibility] = useState('');
-  const deferred = useDeferredValue(query);
-  const results = useResults({ q: deferred, acceptance, visibility });
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [q, setQ] = useState('');
+  const desk = useDeliveryDesk();
+  const results = useResults({});
+
+  const entries = desk.entries;
+  const resultById = useMemo(
+    () => new Map((results.data?.items ?? []).map((item) => [item.id, item])),
+    [results.data],
+  );
+  const workspaceById = useMemo(
+    () => new Map(desk.workspaces.map((workspace) => [workspace.id, workspace])),
+    [desk.workspaces],
+  );
+
+  const filtered = useMemo(() => {
+    const keyword = q.trim().toLowerCase();
+    if (!keyword) return entries;
+    return entries.filter((entry) => {
+      const person = entry.personName || entry.result?.person_name || '';
+      return `${entry.workspaceTitle} ${person}`.toLowerCase().includes(keyword);
+    });
+  }, [entries, q]);
+
+  const openNew = () => setSearchParams((prev) => {
+    const next = new URLSearchParams(prev);
+    next.set('new', '1');
+    return next;
+  });
+
+  const closeNew = () => setSearchParams((prev) => {
+    const next = new URLSearchParams(prev);
+    next.delete('new');
+    return next;
+  }, { replace: true });
 
   return (
-    <>
-      <PageHead
-        crumb={[{ label: 'System 8' }, { label: '05 交付中心' }]}
-        title="交付中心"
-        lede="只展示你主动同步到云端的结果。云端是否接收、文件是否完整、来源身份、质量标准、接受决定是分开的状态，不合并成一个成功标签。"
-        meta={[
-          { label: '接口', value: 'GET /api/v1/results' },
-          { label: '可见', value: results.data ? `${results.data.total} 条` : '—' },
-          { label: '默认范围', value: 'private' },
-        ]}
-        actions={<Link className="btn btn-primary" to="/deliveries/new">提交交付</Link>}
-      />
-
-      <Section index="01" title="筛选" note="查询走服务端，结果按 ACL 预过滤">
-        <div className="search-line">
-          <div className="field">
-            <label className="field-label" htmlFor="result-q">关键词</label>
-            <input
-              id="result-q"
-              className="input"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="run_id / 任务 / Agent / 摘要"
-            />
-          </div>
-          <div className="field">
-            <label className="field-label" htmlFor="result-acceptance">验收状态</label>
-            <select id="result-acceptance" className="select" value={acceptance} onChange={(event) => setAcceptance(event.target.value)}>
-              <option value="">全部</option>
-              <option value="pass">通过</option>
-              <option value="fail">失败</option>
-              <option value="not_run">未运行</option>
-            </select>
-          </div>
-          <div className="field">
-            <label className="field-label" htmlFor="result-visibility">共享范围</label>
-            <select id="result-visibility" className="select" value={visibility} onChange={(event) => setVisibility(event.target.value)}>
-              <option value="">全部</option>
-              <option value="private">仅自己</option>
-              <option value="team">团队</option>
-              <option value="company">公司</option>
-            </select>
-          </div>
+    <div className="dlc" data-testid="delivery-list">
+      <header className="dlc-head">
+        <div className="dlc-head-main">
+          <h1 className="dlc-title">交付</h1>
+          <p className="dlc-sub">{desk.isLoading ? '正在读取…' : `共 ${entries.length} 件`}</p>
         </div>
-      </Section>
-
-      <Section index="02" title="交付记录" note={results.data ? `${results.data.total} 条` : undefined}>
-        {results.isLoading && <Loading />}
-        {results.isError && <ErrorState error={results.error} retry={() => results.refetch()} />}
-        {results.data && results.data.items.length === 0 && (
-          <Empty
-            title={deferred || acceptance || visibility ? '没有匹配的交付' : '还没有交付记录'}
-            body={deferred || acceptance || visibility
-              ? '调整筛选条件。可见范围之外的结果不会出现在这里，即使知道 run_id 也无法通过 URL 读取。'
-              : '交付必须由你主动提交：上传产物，云端计算并核对 SHA256，然后才生成记录。'}
-            action={<Link className="btn" to="/deliveries/new">提交第一条</Link>}
+        <div className="dlc-head-actions">
+          <input
+            className="dlc-q"
+            value={q}
+            aria-label="搜索交付"
+            placeholder="搜索"
+            onChange={(event) => setQ(event.target.value)}
           />
-        )}
-        {results.data && results.data.items.length > 0 && (
-          <div className="table-wrap">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>任务 / run_id</th>
-                  <th>提交人</th>
-                  <th>Agent</th>
-                  <th>范围</th>
-                  <th>验收</th>
-                  <th>接受</th>
-                  <th className="right">产物</th>
-                  <th>时间</th>
-                </tr>
-              </thead>
-              <tbody>
-                {results.data.items.map((item) => (
-                  <tr key={item.id}>
-                    <td>
-                      <Link to={`/deliveries/${encodeURIComponent(item.id)}`} className="stack" style={{ gap: 2 }}>
-                        <span className="strong">{item.task}</span>
-                        <span className="mono tiny muted">{item.run_id}</span>
-                      </Link>
-                    </td>
-                    <td className="small">{item.person_name || item.person_id}</td>
-                    <td className="mono small">{item.agent}</td>
-                    <td className="small">{visibilityLabel[item.visibility] ?? item.visibility}</td>
-                    <td><Pill status={item.acceptance?.status ?? 'not_run'} label={acceptanceLabel[item.acceptance?.status ?? 'not_run']} /></td>
-                    <td><Pill status={item.decision ?? 'pending'} label={item.decision ? decisionLabel[item.decision] : '未决定'} /></td>
-                    <td className="right num-col">{item.artifact_count}</td>
-                    <td className="mono tiny muted nowrap">{formatDate(item.created_at)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Section>
-
-      <Section index="03" title="交付边界" note="不是中央任务看板">
-        <div className="notice">
-          交付中心不展示未经你同意上传的执行过程，也不是团队任务分配看板。
-          只有你在本页或本地 Agent 主动同步的结果才会存在；默认共享范围是 private。
+          <button type="button" className="dlc-new" onClick={openNew}>+ 提交交付</button>
         </div>
-      </Section>
-    </>
+      </header>
+
+      {desk.isLoading && <Loading label="正在读取交付" />}
+      {desk.isError && <ErrorState error={desk.error} retry={() => void desk.refetch()} />}
+
+      {!desk.isLoading && !desk.isError && entries.length === 0 && (
+        <Empty title="还没有交付" body="交付要在工作里提交，提交后才进这里。" />
+      )}
+
+      {!desk.isLoading && !desk.isError && entries.length > 0 && filtered.length === 0 && (
+        <Empty
+          title="没有匹配的交付"
+          body="换个关键词试试。"
+          action={<button type="button" className="btn btn-sm" onClick={() => setQ('')}>清除搜索</button>}
+        />
+      )}
+
+      {filtered.length > 0 && (
+        <ul className="dlc-list">
+          {filtered.map((entry) => {
+            const delivery = entry.delivery;
+            const resultId = delivery.result_id;
+            const decided = entry.result?.decision ?? resultById.get(resultId)?.decision ?? delivery.decision?.decision ?? null;
+            const state = entry.revoked ? '已撤回' : decided === 'accepted' ? '验收通过' : decided === 'rejected' ? '被打回' : '待验收';
+            const tone = entry.revoked ? 'muted' : decided === 'accepted' ? 'ok' : decided === 'rejected' ? 'danger' : 'warn';
+            const workspace = workspaceById.get(entry.workspaceId);
+            const person = entry.personName || entry.result?.person_name || workspace?.owner_name || (workspace?.is_mine ? '我' : '—');
+            const to = resultId
+              ? `/tasks/${encodeURIComponent(entry.workspaceId)}?tab=accept&result=${encodeURIComponent(resultId)}`
+              : `/tasks/${encodeURIComponent(entry.workspaceId)}`;
+            return (
+              <li key={delivery.id}>
+                <Link className="dlc-row" to={to} data-testid="delivery-row">
+                  <span className="dlc-row-main">
+                    <span className="dlc-row-title">{entry.workspaceTitle}</span>
+                    <span className="dlc-row-sub">{person} · {relativeTime(delivery.created_at)}</span>
+                  </span>
+                  <span className={`dlc-state is-${tone}`}>{state}</span>
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      <Drawer open={searchParams.get('new') === '1'} onClose={closeNew} title="提交交付">
+        <div className="sheet-body">
+          <DeliveryNew />
+        </div>
+      </Drawer>
+    </div>
   );
 }

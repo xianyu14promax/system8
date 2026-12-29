@@ -1,0 +1,1 @@
+待收｜p2r-claude-20261203134500｜P2-R Claude Code 真实回归：用 solo-to-team 写一条待收登记｜Alice / Claude Code｜Alice｜2026-12-03 13:45｜Alice｜data/results/alice/p2r-claude-20261203134500/dispatch-line.md｜文件存在、单行、9 栏齐全、sha256 可复算

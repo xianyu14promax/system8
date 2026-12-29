@@ -1,0 +1,92 @@
+/* 任务主线与收件箱的少量补充样式；沿用既有 token，不另造视觉语言。 */
+
+.tasks-loading { padding: 24px; }
+
+/* 全部任务：工作卡片与对话卡片同用一套卡片壳 */
+.wlc-sec { margin-top: 18px; }
+.wlc-sec-head { display: flex; align-items: baseline; gap: 8px; margin: 0 0 10px; }
+.wlc-sec-title { font-size: 13px; font-weight: 600; color: var(--app-text, #1c2733); }
+.wlc-sec-count { font-size: 12px; color: var(--app-text-3, #7b8794); }
+.wlc-chat-meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.wlc-chat-preview { display: block; font-size: 12px; color: var(--app-text-2, #556270); line-height: 1.55; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 任务首页：线程行（沿用 hh-inbox 的行样式） */
+.hh-thread-row { display: flex; }
+.hh-thread-kind { font-size: 12px; color: var(--app-text-3, #7b8794); margin-left: 6px; font-weight: 400; }
+
+/* API / 浏览器 / 经验确认：收件箱内嵌消息页 */
+.inbox-embed-actions { display: flex; justify-content: flex-end; gap: 8px; margin: 4px 0 10px; }
+
+/* 对话线程嵌在任务页时占满主区 */
+.chat-page.is-task-thread { grid-template-columns: minmax(0, 1fr); }
+.chat-page.is-task-thread .chat-main { width: 100%; border-left: 0; }
+.wsx--chat .chat-page.is-embedded { height: 100%; }
+
+/* 统一输入框：对话 / 派任务切换，模型选择，更多设置 */
+.hh-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--app-border, #e3e8ee);
+  border-radius: 8px;
+  background: var(--app-surface-2, #f3f5f8);
+}
+.hh-mode-btn {
+  border: 0;
+  background: transparent;
+  border-radius: 6px;
+  padding: 4px 10px;
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--app-text-2, #556270);
+  cursor: pointer;
+}
+.hh-mode-btn.is-active {
+  background: var(--app-surface, #fff);
+  color: var(--app-text, #1c2733);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.08);
+}
+.hh-mode-btn:focus-visible { outline: 2px solid var(--app-brand, #2b5c9e); outline-offset: 1px; }
+.hh-model-pick { display: inline-flex; align-items: center; min-width: 0; }
+.hh-model-select { height: 28px; max-width: 200px; padding: 0 8px; font-size: 12.5px; border-radius: 6px; }
+.hh-composer-more {
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--app-brand, #2b5c9e);
+  cursor: pointer;
+}
+.hh-composer-more:hover { text-decoration: underline; }
+.hh-composer-foot .hh-composer-link { margin-right: 0; }
+.hh-composer-foot .hh-composer-kbd { margin-left: auto; }
+.hh-composer-err { font-size: 12px; color: #b42318; line-height: 1.5; }
+
+/* 线程头部操作（派为任务 / 打开任务 / 工作台） */
+.chat-head-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  line-height: 1;
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+}
+.chat-thread.is-embedded .chat-head { padding-top: 12px; }
+
+/* 交付详情嵌入任务「验收」页签：不再整页滚动，头部跟页面走 */
+.dlv2.is-embedded { height: auto; overflow: visible; }
+.dlv2.is-embedded .dlv-head { position: static; padding: 0 0 12px; border-bottom: 1px solid var(--app-border-subtle, #edf1f5); }
+.dlv2.is-embedded .dlv2-tabs { position: static; padding: 0; background: transparent; }
+.dlv2.is-embedded .dlv-back { display: none; }
+.dlv2.is-embedded .dlv2-panel { padding: 12px 0 0; }
+.wsx-accept-version { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
+.wsx-accept-empty { color: var(--app-text-3, #7b8794); font-size: 13px; }

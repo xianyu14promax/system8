@@ -1,0 +1,276 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { test, expect, type BrowserContext, type Page, type APIRequestContext } from '@playwright/test';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const PASSWORD_OF: Record<string, string> = { alice: 'alice123', bob: 'bob123', carol: 'carol123' };
+
+const SHOTS = path.resolve(here, '..', '..', 'artifacts', 'p3-e2e');
+fs.mkdirSync(SHOTS, { recursive: true });
+
+const CSRF_HEADERS = { 'x-system8-request': '1', 'content-type': 'application/json' };
+
+test.describe.configure({ mode: 'serial' });
+
+async function login(page: Page, personId: string) {
+  await page.goto('/');
+  await page.getByLabel('账号').fill(personId);
+  await page.getByLabel('密码').fill(PASSWORD_OF[personId]);
+  await page.getByRole('button', { name: '登录', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '你现在要完成什么？' })).toBeVisible();
+}
+
+async function discover(request: APIRequestContext, query: Record<string, string> = {}) {
+  const params = new URLSearchParams(Object.entries(query).filter(([, value]) => value));
+  const res = await request.get(`/api/v1/capabilities${params.toString() ? `?${params}` : ''}`);
+  const body = await res.json();
+  return body.data as { total: number; items: Array<{ capability_key: string }> };
+}
+
+/** 清理可能残留的生效获取记录；没有 active 获取时后端返回 409，属预期。 */
+async function releaseAcquisition(page: Page) {
+  const res = await page.request.delete('/api/v1/capabilities/solo-to-team/acquire', {
+    headers: CSRF_HEADERS,
+  });
+  if (res.status() !== 409) expect(res.ok()).toBeTruthy();
+}
+
+test('P3-a 发现页：搜索/类别/Runtime/状态筛选实际改变结果条数，团队私有包按 ACL 隔离', async ({ page, browser }) => {
+  await login(page, 'alice');
+  await page.goto('/capabilities');
+  await expect(page.locator('.records .record').first()).toBeVisible();
+
+  const baseline = await discover(page.request);
+  await expect(page.locator('.records .record')).toHaveCount(baseline.total);
+  // alice(content) 不可见 sales-brief（sales 团队私有包）
+  await expect(page.getByRole('link', { name: 'sales-brief' })).toHaveCount(0);
+
+  // 关键词搜索：只命中 solo-to-team
+  await page.locator('#cap-q').fill('solo');
+  let api = await discover(page.request, { q: 'solo' });
+  await expect(page.locator('.records .record')).toHaveCount(api.total);
+  await expect(page.getByRole('link', { name: 'solo-to-team' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'evidence-ledger' })).toHaveCount(0);
+  await page.locator('#cap-q').fill('');
+
+  // 类别筛选
+  await page.locator('#cap-category').selectOption('协作方法');
+  api = await discover(page.request, { category: '协作方法' });
+  await expect(page.locator('.records .record')).toHaveCount(api.total);
+  await page.locator('#cap-category').selectOption('交付治理');
+  api = await discover(page.request, { category: '交付治理' });
+  await expect(page.locator('.records .record')).toHaveCount(api.total);
+  await page.locator('#cap-category').selectOption('');
+
+  // Runtime 筛选：hermes 只出现在同时声明 hermes 兼容的包里
+  await page.locator('#cap-runtime').selectOption('hermes');
+  api = await discover(page.request, { runtime: 'hermes' });
+  await expect(page.locator('.records .record')).toHaveCount(api.total);
+  await page.locator('#cap-runtime').selectOption('');
+
+  // 发布状态筛选
+  await page.locator('#cap-status').selectOption('published');
+  api = await discover(page.request, { status: 'published' });
+  await expect(page.locator('.records .record')).toHaveCount(api.total);
+  await page.locator('#cap-status').selectOption('');
+
+  await page.screenshot({ path: path.join(SHOTS, '01-discovery-filters.png'), fullPage: true });
+
+  // 直连 sales-brief 详情对 alice 拒绝
+  const denied = await page.request.get('/api/v1/capabilities/sales-brief');
+  expect(denied.status()).toBe(404);
+
+  // carol(sales) 额外可见 sales-brief
+  const carolCtx: BrowserContext = await browser.newContext();
+  const carol = await carolCtx.newPage();
+  await login(carol, 'carol');
+  await carol.goto('/capabilities');
+  await expect(carol.getByRole('link', { name: 'sales-brief' })).toBeVisible();
+  await carolCtx.close();
+});
+
+test('P3-b 详情页：权限确认前获取按钮禁用，确认权限后获取成功并锁定 0.3.0', async ({ page }) => {
+  await login(page, 'alice');
+  await releaseAcquisition(page);
+  await page.goto('/capabilities/solo-to-team');
+  await expect(page.getByRole('heading', { name: 'solo-to-team', exact: true })).toBeVisible();
+
+  // 0.3.0 权限清单共 3 项
+  const permissionRows = page.locator('section').filter({ hasText: '权限要求' }).locator('tbody tr');
+  await expect(permissionRows).toHaveCount(3);
+
+  const ackCheckbox = page.locator('label.check input[type="checkbox"]');
+  const acquireButton = page.getByRole('button', { name: '确认获取该能力' });
+  await expect(ackCheckbox).not.toBeChecked();
+  await expect(acquireButton).toBeDisabled();
+
+  // 后端门禁：未确认权限的获取请求被 400 PERMISSION_ACK_REQUIRED 拒绝
+  const gate = await page.request.post('/api/v1/capabilities/solo-to-team/acquire', {
+    headers: CSRF_HEADERS,
+    data: { accept_permissions: false, note: 'e2e 门禁探测' },
+  });
+  expect(gate.status()).toBe(400);
+  expect((await gate.json()).error.code).toBe('PERMISSION_ACK_REQUIRED');
+
+  // 截图：权限清单 + 未勾选时的禁用按钮
+  await page.screenshot({ path: path.join(SHOTS, '02-detail-permission-gate.png'), fullPage: true });
+
+  await ackCheckbox.check();
+  await expect(acquireButton).toBeEnabled();
+  await acquireButton.click();
+
+  await expect(page.locator('.card-title', { hasText: '已获取 v0.3.0' })).toBeVisible();
+  await expect(page.getByText('ACQUIRED · v0.3.0')).toBeVisible();
+  const detail = await (await page.request.get('/api/v1/capabilities/solo-to-team')).json();
+  expect(detail.data.acquisition.version).toBe('0.3.0');
+
+  await page.screenshot({ path: path.join(SHOTS, '03-detail-acquired.png'), fullPage: true });
+});
+
+test('P3-c 我的能力：锁定 0.3.0、展示内容哈希，初始为未安装 / 未验证', async ({ page }) => {
+  await login(page, 'alice');
+  await page.goto('/capabilities/mine');
+  const row = page.locator('.record', { hasText: 'solo-to-team' });
+  await expect(row).toBeVisible();
+  await expect(row).toContainText('锁定 v0.3.0');
+  // 内容哈希短哈希（带 title 完整哈希）
+  await expect(row.locator('.mono[title]').first()).toBeVisible();
+  await expect(row.getByText('无安装回报')).toBeVisible();
+  await expect(row.getByText('无验证记录')).toBeVisible();
+  await page.screenshot({ path: path.join(SHOTS, '04-mine-uninstalled.png'), fullPage: true });
+});
+
+test('P3-d 经页面内 API 回报安装与真实运行验证后，mine 与验证记录页显示已安装 / 已验证', async ({ page }) => {
+  await login(page, 'alice');
+
+  const install = await page.request.post('/api/v1/capabilities/solo-to-team/installations', {
+    headers: CSRF_HEADERS,
+    data: {
+      version: '0.3.0',
+      agent_id: 'playwright-e2e/alice',
+      runtime: 'claude-code',
+      runtime_version: '1.2.0',
+      environment_id: 'e2e-local',
+      installation_status: 'installed',
+      reported_by_agent: true,
+      evidence: { run_id: 'p3-e2e-run-01', source: 'playwright 浏览器 E2E', note: 'E2E 回报的安装记录' },
+    },
+  });
+  expect(install.status()).toBe(201);
+
+  const verify = await page.request.post('/api/v1/capabilities/solo-to-team/verifications', {
+    headers: CSRF_HEADERS,
+    data: {
+      version: '0.3.0',
+      agent_id: 'playwright-e2e/alice',
+      runtime: 'claude-code',
+      runtime_version: '1.2.0',
+      verification_type: 'real_run',
+      status: 'pass',
+      evidence_source: 'playwright-e2e/real-run-log',
+      evidence: { run_id: 'p3-e2e-run-01', outcome: 'pass', steps: '样例任务走通派单-收单-验收流程' },
+      reported_by_agent: true,
+    },
+  });
+  expect(verify.status()).toBe(201);
+
+  // 对照记录：结构检查通过不计入强验证
+  const structure = await page.request.post('/api/v1/capabilities/solo-to-team/verifications', {
+    headers: CSRF_HEADERS,
+    data: {
+      version: '0.3.0',
+      agent_id: 'playwright-e2e/alice',
+      runtime: 'claude-code',
+      verification_type: 'structure',
+      status: 'pass',
+      evidence_source: 'playwright-e2e/structure-check',
+      evidence: { check: 'manifest 字段与技能条目完整' },
+      reported_by_agent: true,
+    },
+  });
+  expect(structure.status()).toBe(201);
+
+  await page.goto('/capabilities/mine');
+  const row = page.locator('.record', { hasText: 'solo-to-team' });
+  await expect(row).toBeVisible();
+  await expect(row.getByText('已安装')).toBeVisible();
+  await expect(row.getByText('已验证')).toBeVisible();
+  await page.screenshot({ path: path.join(SHOTS, '05-mine-installed-verified.png'), fullPage: true });
+
+  await page.goto('/verifications');
+  const strongRow = page.locator('tr', { hasText: 'solo-to-team@0.3.0' }).filter({ hasText: '真实运行' });
+  await expect(strongRow).toBeVisible();
+  await expect(strongRow.getByText('可计入已验证')).toBeVisible();
+  // 结构检查记录留痕，但不是强验证主张
+  await expect(page.locator('tr', { hasText: '结构检查' })).toBeVisible();
+  await page.screenshot({ path: path.join(SHOTS, '06-verifications-records.png'), fullPage: true });
+});
+
+test('P3-e 版本更新：0.2.0→0.3.0 展示差异并要求重新确认，确认后 mine 版本变为 0.3.0', async ({ page }) => {
+  await login(page, 'alice');
+
+  // 先回退到历史版本 0.2.0，再走更新链路
+  await page.request.delete('/api/v1/capabilities/solo-to-team/acquire', { headers: CSRF_HEADERS });
+  const oldAcquire = await page.request.post('/api/v1/capabilities/solo-to-team/acquire', {
+    headers: CSRF_HEADERS,
+    data: { version: '0.2.0', accept_permissions: true, note: 'e2e 回退到历史版本演示更新' },
+  });
+  expect(oldAcquire.status()).toBe(200);
+  expect((await oldAcquire.json()).data.version).toBe('0.2.0');
+
+  await page.goto('/capabilities/solo-to-team/update?to=0.3.0');
+  await expect(page.getByRole('heading', { name: /solo-to-team · 版本更新/ })).toBeVisible();
+  const diffSection = page.locator('section').filter({ hasText: '版本差异' });
+  await expect(diffSection.getByText('v0.2.0')).toBeVisible();
+  await expect(diffSection.getByText('v0.3.0')).toBeVisible();
+
+  // 差异：新增技能 update-evidence-log；新增权限（团队知识库 / knowledge:read）
+  await expect(page.locator('.tag', { hasText: '新增技能' })).toBeVisible();
+  await expect(diffSection.getByText('update-evidence-log', { exact: true })).toBeVisible();
+  await expect(page.locator('.tag', { hasText: '新增权限' })).toBeVisible();
+  await expect(page.getByText('团队知识库')).toBeVisible();
+  await expect(page.getByText('新版本增加了权限或依赖，必须重新确认后才能更新。')).toBeVisible();
+
+  const ackCheckbox = page.locator('label.check input[type="checkbox"]');
+  const confirmButton = page.getByRole('button', { name: '确认更新到 v0.3.0' });
+  await expect(ackCheckbox).not.toBeChecked();
+  await expect(confirmButton).toBeDisabled();
+
+  // 截图：差异清单 + 待重新确认的门禁状态
+  await page.screenshot({ path: path.join(SHOTS, '07-update-diff-reconfirm.png'), fullPage: true });
+
+  await ackCheckbox.check();
+  await expect(confirmButton).toBeEnabled();
+  await confirmButton.click();
+  await expect(page.locator('section').filter({ hasText: '更新决定' }).locator('.notice.accent[role="status"]'))
+    .toContainText('获取版本已更新');
+
+  await page.goto('/capabilities/mine');
+  const row = page.locator('.record', { hasText: 'solo-to-team' });
+  await expect(row).toBeVisible();
+  await expect(row).toContainText('锁定 v0.3.0');
+  await page.screenshot({ path: path.join(SHOTS, '08-mine-updated-030.png'), fullPage: true });
+});
+
+test('P3-f 撤销获取：mine 不再显示 active 能力，验证历史记录仍保留', async ({ page }) => {
+  await login(page, 'alice');
+  await page.goto('/capabilities/solo-to-team');
+  await page.getByRole('button', { name: '撤销获取' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: '确认撤销' }).click();
+  await expect(page.getByRole('button', { name: '撤销获取' })).toHaveCount(0);
+
+  await page.goto('/capabilities/mine');
+  await expect(page.getByText('还没有获取任何能力')).toBeVisible();
+  await expect(page.locator('.record', { hasText: 'solo-to-team' })).toHaveCount(0);
+  await page.screenshot({ path: path.join(SHOTS, '09-mine-revoked.png'), fullPage: true });
+
+  // 验证历史记录不随撤销删除
+  await page.goto('/verifications');
+  const strongRow = page.locator('tr', { hasText: 'solo-to-team@0.3.0' }).filter({ hasText: '真实运行' });
+  await expect(strongRow).toBeVisible();
+  await expect(strongRow.getByText('可计入已验证')).toBeVisible();
+  await page.screenshot({ path: path.join(SHOTS, '10-verifications-history.png'), fullPage: true });
+});

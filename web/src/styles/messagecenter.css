@@ -1,0 +1,486 @@
+/* 消息与交接中心：一条交接/指令就是一条消息，右侧是同一条消息的上下文。
+   只加 .cwx-tabs / .mhx-* ，不动协作过程区与详情面板的 .cwx-* 规则。 */
+
+.cwx-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--app-border, #dfe5ec);
+  border-radius: var(--app-radius-sm, 4px);
+  background: var(--app-surface-2, #f8f9fb);
+}
+.cwx-tab {
+  padding: 3px 10px;
+  border-radius: 3px;
+  font-size: 12px;
+  color: var(--app-text-2, #566473);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.cwx-tab:hover { color: var(--app-text, #1c2733); }
+.cwx-tab.is-active {  background: var(--app-surface, #fff);
+  color: var(--app-text, #1c2733);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(23, 35, 61, 0.06);
+}
+
+.cwx.is-messages { grid-template-columns: 264px minmax(0, 1fr); }
+
+/* 协作过程顶栏里的视角切换，和成员/执行统计分开一行，避免挤在标题旁。 */
+.wsx-head-tabs { display: flex; align-items: center; margin-top: 8px; }
+
+.mhx-loading {
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  background: var(--app-surface, #fff);
+}
+
+/* ---------- 容器 ---------- */
+
+.mhx {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--app-bg, #f4f6f8);
+  color: var(--app-text, #1c2733);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.mhx-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 20px 12px;
+  background: var(--app-surface, #fff);
+  border-bottom: 1px solid var(--app-border, #dfe5ec);
+}
+.mhx-head-main { min-width: 0; }
+.mhx-title-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.mhx-title { margin: 0; font-size: 18px; line-height: 1.3; font-weight: 600; letter-spacing: -0.01em; }
+.mhx-lead { margin: 6px 0 0; font-size: 12.5px; color: var(--app-text-2, #566473); max-width: 92ch; }
+
+.mhx-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 9px 20px;
+  background: var(--app-surface, #fff);
+  border-bottom: 1px solid var(--app-border, #dfe5ec);
+}
+.mhx-seg {
+  display: inline-flex;
+  border: 1px solid var(--app-border, #dfe5ec);
+  border-radius: var(--app-radius-sm, 4px);
+  overflow: hidden;
+}
+.mhx-seg-btn {
+  border: 0;
+  background: none;
+  padding: 4px 11px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--app-text-2, #566473);
+  cursor: pointer;
+}
+.mhx-seg-btn:hover { background: var(--app-surface-2, #f8f9fb); }
+.mhx-seg-btn.is-on {
+  background: var(--app-brand-weak, rgba(43, 92, 158, 0.09));
+  color: var(--app-brand, #2b5c9e);
+  font-weight: 600;
+}
+
+.mhx-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--app-text-3, #8592a3);
+}
+.mhx-filter .wsx-select { height: 26px; min-width: 148px; max-width: 220px; }
+
+.mhx-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--app-border, #dfe5ec);
+  background: var(--app-surface, #fff);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font: inherit;
+  font-size: 11.5px;
+  color: var(--app-text-2, #566473);
+  cursor: pointer;
+}
+.mhx-chip.is-on {
+  border-color: var(--app-brand, #2b5c9e);
+  background: var(--app-brand-weak, rgba(43, 92, 158, 0.09));
+  color: var(--app-brand, #2b5c9e);
+  font-weight: 600;
+}
+.mhx-chip em { font-style: normal; font-weight: 600; }
+
+.mhx-error {
+  padding: 8px 20px;
+  font-size: 12px;
+  color: var(--app-danger, #b5473f);
+  background: var(--app-danger-wash, rgba(181, 71, 63, 0.08));
+  border-bottom: 1px solid var(--app-border, #dfe5ec);
+}
+
+.mhx-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 372px;
+}
+
+/* ---------- 消息流 ---------- */
+
+.mhx-feed {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 20px 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mhx-slot { display: grid; gap: 8px; }
+
+.mhx-day {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 6px 0 2px;
+  font-size: 11px;
+  color: var(--app-text-3, #8592a3);
+  text-align: center;
+}
+.mhx-day::before,
+.mhx-day::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--app-border-subtle, #edf1f5);
+}
+
+.mhx-msg {
+  display: grid;
+  gap: 7px;
+  padding: 10px 12px;
+  border: 1px solid var(--app-border, #dfe5ec);
+  border-radius: 8px;
+  background: var(--app-surface, #fff);
+  box-shadow: 0 1px 2px rgba(23, 35, 61, 0.04);
+  cursor: pointer;
+  max-width: 860px;
+}
+.mhx-msg:hover { border-color: var(--app-border-strong, #c9d4e0); }
+.mhx-msg.is-selected {
+  border-color: var(--app-brand, #2b5c9e);
+  box-shadow: 0 0 0 1px var(--app-brand, #2b5c9e), 0 2px 8px rgba(43, 92, 158, 0.08);
+}
+.mhx-msg.is-handoff { border-left: 3px solid var(--app-brand, #2b5c9e); }
+.mhx-msg.is-command { border-left: 3px solid #c3a15f; }
+
+.mhx-msg-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  min-width: 0;
+}
+.mhx-kind {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  padding: 1px 6px;
+  border-radius: 3px;
+  white-space: nowrap;
+}
+.mhx-kind.is-handoff { background: var(--app-brand-weak, rgba(43, 92, 158, 0.1)); color: var(--app-brand, #2b5c9e); }
+.mhx-kind.is-command { background: rgba(195, 161, 95, 0.16); color: #8a6a2c; }
+
+.mhx-avatar {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 600;
+  color: #fff;
+  background: var(--app-brand, #2b5c9e);
+  flex: 0 0 auto;
+}
+.mhx-avatar.is-command { background: #8a6a2c; }
+
+.mhx-who { display: inline-flex; align-items: baseline; gap: 5px; min-width: 0; }
+.mhx-who b { font-size: 12.5px; font-weight: 600; }
+.mhx-who em { font-style: normal; font-size: 11px; color: var(--app-text-3, #8592a3); }
+.mhx-arrow { color: var(--app-text-3, #8592a3); font-size: 12px; }
+.mhx-time { margin-left: auto; font-size: 11px; color: var(--app-text-3, #8592a3); white-space: nowrap; }
+
+.mhx-reason {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--app-text, #1c2733);
+  overflow-wrap: anywhere;
+}
+
+.mhx-attach {
+  display: grid;
+  gap: 5px;
+  padding: 6px 9px;
+  border-radius: var(--app-radius-sm, 4px);
+  background: var(--app-surface-2, #f8f9fb);
+  border: 1px solid var(--app-border-subtle, #edf1f5);
+}
+.mhx-attach-label { font-size: 11px; color: var(--app-text-3, #8592a3); }
+.mhx-artifacts { display: flex; flex-wrap: wrap; gap: 6px; }
+.mhx-artifact {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 3px;
+  border: 1px solid var(--app-border, #dfe5ec);
+  background: var(--app-surface, #fff);
+  font-size: 11px;
+}
+.mhx-artifact b { font-weight: 600; }
+.mhx-artifact em { font-style: normal; color: var(--app-text-3, #8592a3); }
+.mhx-artifact code { font-family: var(--app-font-mono, Consolas, monospace); font-size: 12px; color: var(--app-text-2, #566473); }
+.mhx-artifact-more { font-size: 11px; color: var(--app-text-3, #8592a3); align-self: center; }
+.mhx-digest { font-size: 12px; color: var(--app-text-3, #8592a3); font-family: var(--app-font-mono, Consolas, monospace); }
+
+.mhx-msg-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--app-border-subtle, #edf1f5);
+  font-size: 11.5px;
+  color: var(--app-text-2, #566473);
+}
+.mhx-control { font-weight: 600; color: var(--app-text, #1c2733); }
+.mhx-control.is-pending { color: var(--app-warn, #a8732a); }
+.mhx-receipt { color: var(--app-text-3, #8592a3); }
+.mhx-actions { margin-left: auto; display: inline-flex; gap: 6px; }
+
+.mhx-event {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 9px;
+  border-radius: var(--app-radius-sm, 4px);
+  font-size: 12px;
+  color: var(--app-text-2, #566473);
+  cursor: pointer;
+  max-width: 860px;
+}
+.mhx-event:hover { background: var(--app-surface, #fff); }
+.mhx-event.is-selected { background: var(--app-surface, #fff); box-shadow: inset 0 0 0 1px var(--app-brand, #2b5c9e); }
+.mhx-event-dot { width: 6px; height: 6px; border-radius: 50%; background: #c3cedb; flex: 0 0 auto; }
+.mhx-event-name { font-weight: 600; color: var(--app-text, #1c2733); }
+.mhx-event-sender { color: var(--app-text-3, #8592a3); }
+.mhx-event-run { color: var(--app-text-3, #8592a3); }
+.mhx-event-count { font-family: var(--app-font-mono, Consolas, monospace); font-size: 12px; color: var(--app-text-3, #8592a3); }
+.mhx-event .mhx-time { margin-left: auto; }
+
+.mhx-empty {
+  margin: 48px auto;
+  max-width: 340px;
+  display: grid;
+  gap: 8px;
+  justify-items: center;
+  text-align: center;
+  color: var(--app-text-2, #566473);
+  font-size: 12.5px;
+}
+.mhx-empty strong { color: var(--app-text, #1c2733); font-size: 13.5px; }
+.mhx-empty p { margin: 0; }
+
+/* ---------- 右侧上下文 ---------- */
+
+.mhx-side {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 16px 48px;
+  background: var(--app-surface, #fff);
+  border-left: 1px solid var(--app-border, #dfe5ec);
+}
+.mhx-side-blank { display: grid; gap: 6px; padding: 28px 4px; color: var(--app-text-2, #566473); font-size: 12.5px; }
+.mhx-side-blank strong { color: var(--app-text, #1c2733); font-size: 13px; }
+
+.mhx-detail { display: grid; gap: 12px; }
+.mhx-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--app-border-subtle, #edf1f5);
+}
+.mhx-detail-kind { font-size: 12.5px; font-weight: 600; }
+.mhx-detail-reason { margin: 0; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+
+.mhx-rows { margin: 0; display: grid; gap: 5px; }
+.mhx-rows > div { display: grid; grid-template-columns: minmax(76px, max-content) minmax(0, 1fr); gap: 8px; }
+.mhx-rows dt { font-size: 11.5px; color: var(--app-text-3, #8592a3); overflow-wrap: anywhere; }
+.mhx-rows dd { margin: 0; font-size: 12px; color: var(--app-text, #1c2733); overflow-wrap: anywhere; }
+.mhx-payload-value { font-family: var(--app-font-mono, Consolas, monospace); font-size: 11px; color: var(--app-text-2, #566473); }
+
+.mhx-block { display: grid; gap: 6px; padding-top: 10px; border-top: 1px solid var(--app-border-subtle, #edf1f5); }
+.mhx-block-title { font-size: 11px; font-weight: 600; color: var(--app-text-2, #566473); letter-spacing: 0.02em; }
+.mhx-hint { margin: 0; font-size: 11.5px; color: var(--app-text-2, #566473); line-height: 1.55; }
+
+.mhx-manifest-row {
+  display: grid;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: var(--app-radius-sm, 4px);
+  background: var(--app-surface-2, #f8f9fb);
+  border: 1px solid var(--app-border-subtle, #edf1f5);
+}
+.mhx-manifest-name { display: flex; align-items: baseline; gap: 6px; font-size: 12px; }
+.mhx-manifest-name em { font-style: normal; font-size: 11px; color: var(--app-text-3, #8592a3); }
+.mhx-sha {
+  font-family: var(--app-font-mono, Consolas, monospace);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--app-text-3, #8592a3);
+  word-break: break-all;
+}
+.mhx-manifest-digest { display: grid; gap: 2px; font-size: 11px; color: var(--app-text-3, #8592a3); }
+
+.mhx-holder {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: var(--app-radius-sm, 4px);
+  background: var(--app-brand-weak, rgba(43, 92, 158, 0.08));
+}
+.mhx-holder b { font-size: 12.5px; color: var(--app-brand, #2b5c9e); }
+.mhx-holder span { font-size: 11.5px; color: var(--app-text-2, #566473); }
+.mhx-holder.is-pending { background: var(--app-warn-wash, rgba(168, 115, 42, 0.1)); }
+.mhx-holder.is-pending b { color: var(--app-warn, #a8732a); }
+
+.mhx-run-links { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+
+/* ---------- 头部操作 / 已读态 ---------- */
+
+.mhx-head-actions { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; }
+
+.mhx-msg.is-read { opacity: 0.66; }
+.mhx-msg.is-read .mhx-reason { color: var(--app-text-2, #566473); }
+
+/* 过期指令：左边框转灰、整体降饱和，标签已由状态位给出「已过期」。 */
+.mhx-msg.is-expired { border-left-color: var(--app-border, #dfe5ec); background: var(--app-surface-2, #f8f9fb); }
+.mhx-msg.is-expired .mhx-reason { color: var(--app-text-3, #8592a3); }
+
+.mhx-btn-danger { color: var(--app-danger, #b5473f); border-color: var(--app-border, #dfe5ec); background: var(--app-surface, #fff); }
+.mhx-btn-danger:hover:not(:disabled) { background: var(--app-danger-wash, rgba(181, 71, 63, 0.08)); }
+
+/* ---------- 按原因分组 ---------- */
+
+.mhx-group { display: grid; gap: 6px; }
+.mhx-group-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 5px 9px;
+  border: 1px solid var(--app-border-subtle, #edf1f5);
+  border-radius: var(--app-radius-sm, 4px);
+  background: var(--app-surface-2, #f8f9fb);
+  color: var(--app-text, #1c2733);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.mhx-group-caret { font-size: 11px; color: var(--app-text-3, #8592a3); }
+.mhx-group-label { flex: 1; min-width: 0; overflow-wrap: anywhere; text-align: left; }
+.mhx-group-count {
+  font-size: 11px;
+  color: var(--app-text-2, #566473);
+  background: var(--app-surface, #fff);
+  border: 1px solid var(--app-border-subtle, #edf1f5);
+  border-radius: 999px;
+  padding: 0 8px;
+}
+.mhx-group-body { display: grid; gap: 8px; }
+
+/* ---------- 参数摘要折叠 ---------- */
+
+.mhx-summary {
+  display: grid;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--app-border-subtle, #edf1f5);
+  border-radius: var(--app-radius-sm, 4px);
+  background: var(--app-surface-2, #f8f9fb);
+}
+.mhx-summary summary {
+  cursor: pointer;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--app-text-2, #566473);
+}
+.mhx-summary .mhx-manifest-row { background: var(--app-surface, #fff); }
+
+/* ---------- 历史交接 ---------- */
+
+.mhx-history { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.mhx-history li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+.mhx-history .wsx-link { flex: 1; min-width: 0; overflow-wrap: anywhere; text-align: left; }
+.mhx-count { font-size: 11px; color: var(--app-text-3, #8592a3); }
+
+.mhx-flow { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.mhx-flow li {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding-left: 14px;
+  font-size: 12px;
+  color: var(--app-text-3, #8592a3);
+}
+.mhx-flow li::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--app-border, #dfe5ec);
+}
+.mhx-flow li.is-done { color: var(--app-text, #1c2733); }
+.mhx-flow li.is-done::before { background: var(--app-ok, #3f7d5a); }
+.mhx-flow em { margin-left: auto; font-style: normal; font-size: 11px; color: var(--app-text-3, #8592a3); }
+
+@media (max-width: 1280px) {
+  .mhx-body { grid-template-columns: minmax(0, 1fr) 336px; }
+}
+
+@media (max-width: 1100px) {
+  /* 成员栏在窄屏横跨整行，消息区必须独占下一行，不能挤在 220px 里。 */
+  .cwx.is-messages { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .mhx-body { grid-template-columns: minmax(0, 1fr) 316px; }
+  .mhx-head, .mhx-filters { padding-left: 14px; padding-right: 14px; }
+  .mhx-feed { padding: 12px 14px 40px; }
+}
+
+@media (max-width: 900px) {
+  .mhx-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+  .mhx-side { border-left: 0; border-top: 1px solid var(--app-border, #dfe5ec); max-height: 420px; }
+}

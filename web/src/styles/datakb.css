@@ -1,0 +1,124 @@
+/* 知识库：概况条 + 分块结构预览 */
+.kb-overview {
+  display: inline-flex;
+  align-items: stretch;
+  gap: 0;
+  border: 1px solid var(--app-border, #dfe5ec);
+  border-radius: var(--app-radius-md, 8px);
+  background: var(--app-surface, #fff);
+  overflow: hidden;
+  margin-bottom: 14px;
+}
+.kb-stat:last-child { border-right: 0; }
+.kb-stat {
+  min-width: 112px;
+  padding: 10px 14px;
+  border-right: 1px solid var(--app-border-subtle, #edf1f5);
+  display: grid;
+  gap: 2px;
+}
+.kb-stat span { font-size: 12px; color: var(--app-text-3, #8592a3); }
+.kb-stat strong { font-size: 18px; line-height: 1.2; font-weight: 650; color: var(--app-text, #1c2733); font-variant-numeric: tabular-nums; }
+.kb-pipeline {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 10px 14px;
+  font-size: 11px;
+  color: var(--app-text-2, #566473);
+  flex-wrap: wrap;
+}
+.kb-pipeline-label { font-weight: 650; color: var(--app-text, #1c2733); margin-right: 2px; }
+.kb-pipeline i { font-style: normal; color: var(--app-text-3, #8592a3); }
+
+.kb-chunk-head { margin-top: 4px; font-size: 12px; font-weight: 650; color: var(--app-text-3, #8592a3); letter-spacing: .02em; }
+.kb-chunks { display: grid; gap: 2px; max-height: 150px; overflow: auto; border-top: 1px solid var(--app-border-subtle, #edf1f5); padding-top: 4px; }
+.kb-chunk { display: flex; align-items: baseline; gap: 6px; padding: 3px 0; font-size: 11px; }
+.kb-chunk .mono { color: var(--app-text-3, #8592a3); font-size: 12px; flex: 0 0 auto; }
+.kb-chunk-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--app-text, #1c2733); }
+.kb-chunk-meta { margin-left: auto; flex: 0 0 auto; color: var(--app-text-3, #8592a3); font-size: 12px; }
+
+/* 检索参数、文档状态与文档操作 */
+.search-line.kb-search-line { grid-template-columns: minmax(0, 1fr) 136px 92px 122px; }
+.kb-search-narrow .select { width: 100%; }
+.kb-doc-toolbar { padding: 0 2px; }
+.kb-doc-toolbar .kb-doc-filter { width: 106px; height: 26px; font-size: 11px; padding: 0 6px; flex: 0 0 106px; }
+.kb-doc-row {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  width: 100%;
+  padding: 0;
+  cursor: default;
+}
+.kb-doc-row:hover { background: #f6f8fa; }
+.kb-doc-row .data-row-title { font-size: 13px; }
+.kb-doc-row .data-row-meta { font-size: 12px; }
+.kb-doc-pick {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+}
+.kb-doc-pick:focus-visible { outline: 2px solid var(--app-brand, #2b5c9e); outline-offset: -2px; border-radius: 5px; }
+.kb-doc-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 8px;
+  flex: 0 0 auto;
+}
+/* 停用 / 归档是低频次级动作：无边框、弱文字色，悬停才显底，不和「预览」抢注意力 */
+.kb-doc-actions .btn {
+  height: 26px;
+  padding: 0 8px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--app-text-3, #8592a3);
+  font-size: 12px;
+  box-shadow: none;
+}
+.kb-doc-actions .btn:hover {
+  border-color: transparent;
+  background: #eef2f6;
+  color: var(--app-text, #1c2733);
+}
+.kb-state {
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 3px;
+  font-size: 12px;
+  font-weight: 600;
+  vertical-align: middle;
+}
+.kb-state--active { background: #edf7f0; color: #2f6b45; }
+.kb-state--disabled { background: #fdf9ee; color: #8a6100; }
+.kb-state--archived { background: var(--app-surface-3, #eef2f6); color: var(--app-text-3, #8592a3); }
+.kb-score {
+  display: inline-block;
+  margin-left: 6px;
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  color: var(--app-brand, #2b5c9e);
+  font-weight: 600;
+}
+
+@media (max-width: 900px) {
+  .kb-overview { flex-wrap: wrap; }
+  .kb-pipeline { flex-basis: 100%; border-top: 1px solid var(--app-border-subtle, #edf1f5); }
+  .search-line.kb-search-line { grid-template-columns: minmax(0, 1fr); }
+  .kb-doc-row { flex-wrap: wrap; }
+}

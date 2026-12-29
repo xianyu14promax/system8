@@ -110,7 +110,7 @@ export function DeliveryNew() {
         `/api/v1/uploads/${init.upload_id}/complete`,
         'POST',
       );
-      toast.push(`交付 ${complete.run_id} 已入库，${complete.artifacts.length} 个产物哈希核对通过。`, 'ok', '提交成功');
+      toast.push(`结果 ${complete.run_id} 已入库，${complete.artifacts.length} 个产物哈希核对通过。`, 'ok', '提交成功');
       navigate(`/deliveries/${encodeURIComponent(complete.id)}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : '提交失败');
@@ -126,18 +126,12 @@ export function DeliveryNew() {
     <>
       <PageHead
         crumb={[{ label: 'System 8' }, { label: '05 交付中心', to: '/deliveries' }, { label: '提交交付' }]}
-        title="提交一次交付"
-        lede="产物在浏览器里计算 SHA256，分片上传到云端，由服务端重新计算并核对后入库。提交范围默认仅自己，由你决定是否共享。"
-        meta={[
-          { label: '接口', value: 'uploads init / chunk / complete' },
-          { label: '单文件上限', value: '50 MB' },
-          { label: '默认范围', value: 'private' },
-        ]}
-      />
+        title="提交交付"
+        lede="提交范围默认仅自己，可自行决定是否共享。"      />
 
       {error && <div className="error-box" style={{ marginTop: 20 }} role="alert"><div className="error-title">无法提交</div><div className="error-body">{error}</div></div>}
 
-      <Section index="01" title="交付元数据" note="Agent 与任务必须可追溯">
+      <Section index="01" title="结果元数据">
         <div className="split">
           <div className="stack">
             <div className="field">
@@ -146,7 +140,7 @@ export function DeliveryNew() {
             </div>
             <div className="field">
               <label className="field-label" htmlFor="task">任务</label>
-              <input id="task" className="input" value={task} onChange={(event) => setTask(event.target.value)} placeholder="这次交付解决了什么问题" />
+              <input id="task" className="input" value={task} onChange={(event) => setTask(event.target.value)} placeholder="这次结果解决了什么问题" />
             </div>
             <div className="field">
               <label className="field-label" htmlFor="agent">Agent / Runtime</label>
@@ -179,9 +173,9 @@ export function DeliveryNew() {
             <div className="field">
               <label className="field-label" htmlFor="acceptance">Agent 自报验收</label>
               <select id="acceptance" className="select" value={acceptance} onChange={(event) => setAcceptance(event.target.value)}>
-                <option value="not_run">未运行验收（not_run）</option>
-                <option value="pass">通过（pass）</option>
-                <option value="fail">失败（fail）</option>
+                <option value="not_run">未运行验收</option>
+                <option value="pass">通过</option>
+                <option value="fail">未通过</option>
               </select>
             </div>
             <div className="field">
@@ -189,7 +183,7 @@ export function DeliveryNew() {
               <input id="acceptance-notes" className="input" value={acceptanceNotes} onChange={(event) => setAcceptanceNotes(event.target.value)} placeholder="哪些检查项做了、结果如何" />
             </div>
             <div className="field">
-              <label className="field-label" htmlFor="notes">交付备注</label>
+              <label className="field-label" htmlFor="notes">结果备注</label>
               <input id="notes" className="input" value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="可选" />
             </div>
             <Link className="mono tiny" to="/standards">查看能力包验收标准 →</Link>
@@ -197,7 +191,7 @@ export function DeliveryNew() {
         </div>
       </Section>
 
-      <Section index="02" title="产物" note="浏览器计算哈希，服务端复核">
+      <Section index="02" title="产物">
         <div className="row wrap" style={{ marginBottom: 14 }}>
           <label className="btn">
             选择文件
@@ -212,7 +206,7 @@ export function DeliveryNew() {
           <span className="tiny muted">最多 30 个文件，单文件 50 MB；哈希在浏览器用 WebCrypto 计算。</span>
         </div>
 
-        {files.length === 0 && <div className="notice">还没有选择产物。没有真实文件就无法完成一次可信交付。</div>}
+        {files.length === 0 && <div className="notice">还没有选择产物。</div>}
         {files.map((item) => (
           <div className="artifact" key={item.file.name}>
             <div className="stack" style={{ gap: 3 }}>
@@ -230,14 +224,14 @@ export function DeliveryNew() {
         ))}
       </Section>
 
-      <Section index="03" title="提交" note={phase || 'init → chunk → complete'}>
+      <Section index="03" title="提交" note={phase || undefined}>
         <div className="row-between">
           <div className="notice" style={{ maxWidth: 680 }}>
             提交后服务端会逐个核对声明哈希与落盘哈希；任何不一致都会拒绝入库。
-            同 run_id 重复提交会覆盖同一结果记录，旧产物文件不会自动删除。
+            同 run_id 重复提交会覆盖记录，旧文件保留。
           </div>
           <button type="button" className="btn btn-primary btn-lg" onClick={submit} disabled={submitting}>
-            {submitting ? (phase || '提交中…') : '上传并提交'}
+            {submitting ? (phase || '提交中…') : '提交交付'}
           </button>
         </div>
       </Section>

@@ -8,10 +8,11 @@ tests/fixtures/claude-run/
 node_modules/
 capabilities/solo-to-team/source/
 
-# 日志与临时输出
+# 日志与临时输出（含本地验收产物与快照库）
 tests/*.log
 tests/*.out.log
 tests/*.err.log
+artifacts/
 *.tmp
 *.log
 

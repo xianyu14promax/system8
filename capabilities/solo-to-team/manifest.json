@@ -2,11 +2,17 @@
   "name": "solo-to-team",
   "version": "0.2.0",
   "description": "一人成队协作方法包：任务登记、交活前证据、新手操作说明、真实弯路记录。",
+  "category": "协作方法",
+  "publisher": "company",
   "visibility": "company",
   "owner": "company",
+  "status": "published",
+  "published_at": "2026-11-18T09:00:00.000Z",
+  "release_notes": "首个正式版本：任务登记、交活前证据、新手说明、弯路记录四项技能。",
   "source": "solo-to-team-skills v0.2.0",
   "source_path": "source",
   "license": "MIT (see LICENSE and NOTICE)",
+  "entry_skill": "dispatch-accept-verify",
   "skills": [
     {
       "name": "dispatch-accept-verify",
@@ -33,5 +39,67 @@
       "description": "脱敏运营记录：问题、改法、结果、仍未解决。"
     }
   ],
-  "checklist": "checklists/acceptance.md"
+  "checklist": "checklists/acceptance.md",
+  "instructions": "instructions.md",
+  "inputs": [
+    { "name": "task", "type": "text", "required": true, "description": "这次要交付的任务和验收口径" },
+    { "name": "workspace", "type": "directory", "required": true, "description": "产物要落到的本地目录" }
+  ],
+  "outputs": [
+    { "name": "result.md", "type": "markdown", "required": true, "description": "任务结论与证据索引" },
+    { "name": "dispatch-ledger", "type": "table", "required": false, "description": "待收 / 已接单 / 已收到 / 已验收 登记" }
+  ],
+  "not_applicable": [
+    "需要跨部门审批链或组织架构的场景",
+    "需要云端集中调度多个 Agent 的场景"
+  ],
+  "boundaries": [
+    "只提供协作方法与验收口径，不替用户执行任务",
+    "不读取能力范围之外的知识库或个人记忆"
+  ],
+  "dependencies": [],
+  "runtime_compatibility": [
+    {
+      "runtime": "claude-code",
+      "version_range": ">=1.0.0",
+      "os": ["windows", "macos", "linux"],
+      "required_components": ["文件读写", "终端命令"],
+      "install_method": "把 skills/* 复制到项目 .claude/skills 下",
+      "verified": true,
+      "known_limits": "长会话下需要手动压缩上下文"
+    },
+    {
+      "runtime": "codex",
+      "version_range": ">=0.4.0",
+      "os": ["windows", "macos", "linux"],
+      "required_components": ["文件读写", "终端命令"],
+      "install_method": "把 skills/* 复制到项目 .codex/skills 下",
+      "verified": false,
+      "known_limits": "尚无本版本真实运行记录"
+    }
+  ],
+  "required_permissions": [
+    {
+      "kind": "filesystem",
+      "level": "write",
+      "target": "用户选择的本地工作目录",
+      "reason": "写入 result.md 与登记表产物",
+      "scope": null
+    },
+    {
+      "kind": "tool",
+      "level": "call",
+      "target": "终端命令",
+      "reason": "复算哈希、打开产物核对",
+      "scope": null
+    }
+  ],
+  "verification_requirements": [
+    { "key": "structure", "label": "能力包结构检查", "type": "structure", "required": true },
+    { "key": "manifest", "label": "Manifest 字段检查", "type": "manifest", "required": true },
+    { "key": "dependency", "label": "依赖检查", "type": "dependency", "required": false },
+    { "key": "runtime", "label": "Runtime 兼容性检查", "type": "runtime", "required": true },
+    { "key": "real_run", "label": "本地真实运行验证", "type": "real_run", "required": true },
+    { "key": "business", "label": "业务效果验证", "type": "business", "required": false }
+  ]
 }

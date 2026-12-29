@@ -1,0 +1,1 @@
+待收｜p2-claude-20261202224527｜P2 跨 Agent 回归：用 solo-to-team 写一条单行待收登记｜Alice / Claude Code｜Alice｜2026-12-02 23:00｜Alice｜D:\Users\xianyu\Desktop\系统8\capcloud\tests\fixtures\p2-claude\p2-claude-20261202224527\dispatch-line.md｜文件存在、单行、9 栏齐全、sha256 可复算

@@ -1,0 +1,68 @@
+/* Agent 消息：复用消息中台的骨架，只补状态文字与阅读区里的一句话。 */
+
+.amh-kind {
+  font-size: 12px;
+  color: var(--app-text-3, #8592a3);
+  letter-spacing: 0.02em;
+}
+
+.amh-flag {
+  font-size: 12px;
+  color: var(--app-text-2, #6b7785);
+}
+
+.amh-flag--pending {
+  color: #8a5a12;
+  font-weight: 600;
+}
+
+.amh-flag--failed {
+  color: #a03a31;
+  font-weight: 600;
+}
+
+.amh-nav-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.amh-nav-empty {
+  padding: 2px 9px 4px;
+  font-size: 11px;
+  color: var(--app-text-3, #8592a3);
+}
+
+.amh-body {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--app-text, #1c2733);
+  white-space: pre-wrap;
+}
+
+.amh-note {
+  margin: 14px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--app-border-subtle, #eef2f6);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--app-text-2, #55616f);
+}
+
+.amh-note--alert {
+  border-top: 0;
+  padding-top: 0;
+  margin-top: 10px;
+  color: #a03a31;
+}
+
+.amh-note + .amh-note {
+  margin-top: 8px;
+  padding-top: 0;
+  border-top: 0;
+}
+
+@media (max-width: 1100px) {
+  .amh-detail-foot { flex-wrap: wrap; }
+}
